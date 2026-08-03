@@ -87,13 +87,15 @@ class CumulativeTimings(list, TimedContext):
     ['first']
 
     """
-    no_data = type('NoData', (), {})
+
+    no_data = type("NoData", (), {})
 
     def __init__(self, datas=None):
         super().__init__()
         if datas is not None:
-            assert hasattr(datas, 'append') and hasattr(datas, '__len__'), \
+            assert hasattr(datas, "append") and hasattr(datas, "__len__"), (
                 "data_store needs to have methods: append and __len__"
+            )
             self.datas = datas
         else:
             self.datas = list()
@@ -116,10 +118,11 @@ class CumulativeTimings(list, TimedContext):
         Will raise an assertion error if length of datas (+1) doesn't equal the current length of the CumulativeTimings
         list. This is so as to avoid misalignments between timing and data
         """
-        assert (len(self.datas) + 1) == len(self), \
-            f"append_data can only be called if your data_store has exactly one less item than your timings list. " \
-            f"What you have is len(self.data_store)={len(self.datas)} " \
+        assert (len(self.datas) + 1) == len(self), (
+            f"append_data can only be called if your data_store has exactly one less item than your timings list. "
+            f"What you have is len(self.data_store)={len(self.datas)} "
             f"and len(self)={len(self)}"
+        )
         self.datas.append(data)
 
     def __exit__(self, *args):
@@ -127,7 +130,9 @@ class CumulativeTimings(list, TimedContext):
         self.append(self.elapsed)
 
 
-def time_multiple_calls(func, arguments, return_func_args=True, include_func_output=True):
+def time_multiple_calls(
+    func, arguments, return_func_args=True, include_func_output=True
+):
     """
     Feed collections of arguments to a function, measure how much time it takes to run,
     and output the timings (and possible function inputs and outputs).
@@ -154,34 +159,36 @@ def time_multiple_calls(func, arguments, return_func_args=True, include_func_out
     if return_func_args or include_func_output:
         if return_func_args:
             if include_func_output:
-                output_kind = 'func_args_and_output'
+                output_kind = "func_args_and_output"
             else:
-                output_kind = 'func_args'
+                output_kind = "func_args"
         else:
-            output_kind = 'func_output'
+            output_kind = "func_output"
     else:
-        output_kind = 'only_timings'
+        output_kind = "only_timings"
     cumul_timing = CumulativeTimings()
     for func_args in arguments:
         with cumul_timing:
             func_output = func(*func_args)
-        if output_kind != 'only_timings':
+        if output_kind != "only_timings":
             data = None
-            if output_kind == 'func_args_and_output':
+            if output_kind == "func_args_and_output":
                 data = (*func_args, func_output)
-            elif output_kind == 'func_output':
+            elif output_kind == "func_output":
                 data = func_output
-            elif output_kind == 'func_args':
+            elif output_kind == "func_args":
                 data = func_args
             cumul_timing.append_data(data)
 
-    if output_kind != 'only_timings':
+    if output_kind != "only_timings":
         return cumul_timing, cumul_timing.datas
     else:
         return cumul_timing
 
 
-def time_arg_combinations(func, args_base, return_func_args=True, include_func_output=True):
+def time_arg_combinations(
+    func, args_base, return_func_args=True, include_func_output=True
+):
     """
     Feed combinations of arguments to a function, measure how much time it takes to run,
     and output the timings (and possible function inputs and outputs.
@@ -203,8 +210,12 @@ def time_arg_combinations(func, args_base, return_func_args=True, include_func_o
     >>> args
     [(0.1, 2, 0.2), (0.1, 5, 0.5), (0.2, 2, 0.4), (0.2, 5, 1.0)]
     """
-    return time_multiple_calls(func, product(*args_base),
-                               return_func_args=return_func_args, include_func_output=include_func_output)
+    return time_multiple_calls(
+        func,
+        product(*args_base),
+        return_func_args=return_func_args,
+        include_func_output=include_func_output,
+    )
 
 
 class TimerAndFeedback(TimedContext):
@@ -225,10 +236,12 @@ class TimerAndFeedback(TimedContext):
     def __init__(self, start_msg="", end_msg="", verbose=True, print_func=print):
         self.start_msg = start_msg
         if end_msg:
-            end_msg += '\n'
+            end_msg += "\n"
         self.end_msg = end_msg
         self.verbose = verbose
-        self.print_func = print_func  # change print_func if you want to log, etc. instead
+        self.print_func = (
+            print_func  # change print_func if you want to log, etc. instead
+        )
 
     def print_if_verbose(self, *args, **kwargs):
         if self.verbose:
