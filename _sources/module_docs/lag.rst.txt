@@ -1,0 +1,4 @@
+lag
+===
+.. automodule:: lag
+   :members:

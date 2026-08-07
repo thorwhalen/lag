@@ -1,0 +1,419 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lag &mdash; lag 0.0.3 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+      <link rel="stylesheet" type="text/css" href="../_static/graphviz.css?v=4ae1632d" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=47de8214"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../_static/toggleprompt.js?v=d7ede5d2"></script>
+      <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            lag
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../module_docs/lag.html">lag</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">lag</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">Module code</a></li>
+      <li class="breadcrumb-item active">lag</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for lag</h1><div class="highlight"><pre>
+<span></span><span class="sd">&quot;&quot;&quot;Performance gauging tools.</span>
+
+<span class="sd">Light-weight, pure-python timing utilities with no dependencies beyond the</span>
+<span class="sd">standard library.</span>
+
+<span class="sd">The building block is :class:`TimedContext`, a context manager that records how</span>
+<span class="sd">long its block took. The other tools extend it:</span>
+
+<span class="sd">- :class:`CumulativeTimings` -- a list that accumulates the timing of every</span>
+<span class="sd">  block it is used for, optionally alongside a matching data store.</span>
+<span class="sd">- :class:`TimerAndFeedback` -- prints (or logs) a message when the block ends.</span>
+<span class="sd">- :class:`TimerAndCallback` -- calls an arbitrary callback with the elapsed time.</span>
+<span class="sd">- :func:`time_multiple_calls` / :func:`time_arg_combinations` -- time a function</span>
+<span class="sd">  over several argument tuples, or over the combinatorial mesh of them.</span>
+
+<span class="sd">Note on the doctests below: they measure wall-clock time, which always overshoots</span>
+<span class="sd">the requested duration by some scheduler-dependent amount. They therefore round</span>
+<span class="sd">timings to one decimal (a 50ms tolerance) rather than asserting exact values.</span>
+<span class="sd">&quot;&quot;&quot;</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">itertools</span><span class="w"> </span><span class="kn">import</span> <span class="n">product</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">partial</span>
+
+<span class="n">round_up_to_two_digits</span> <span class="o">=</span> <span class="n">partial</span><span class="p">(</span><span class="nb">round</span><span class="p">,</span> <span class="n">ndigits</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="TimedContext">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.TimedContext">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">TimedContext</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+<span class="sd">    Base for timer context. Starts a counter on enter and stores the elapsed time on exit.</span>
+
+<span class="sd">    &gt;&gt;&gt; from time import sleep</span>
+<span class="sd">    &gt;&gt;&gt; with TimedContext() as tc:</span>
+<span class="sd">    ...     sleep(0.5)</span>
+<span class="sd">    &gt;&gt;&gt; round(tc.elapsed, 1)</span>
+<span class="sd">    0.5</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__enter__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
+        <span class="k">return</span> <span class="bp">self</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">end</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">end</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">start</span></div>
+
+
+
+<div class="viewcode-block" id="CumulativeTimings">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.CumulativeTimings">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">CumulativeTimings</span><span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="n">TimedContext</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Context manager that is meant to be used in a loop to time and accumulate both timings and relevant data.</span>
+
+<span class="sd">    &gt;&gt;&gt; from functools import partial</span>
+<span class="sd">    &gt;&gt;&gt; from time import sleep</span>
+<span class="sd">    &gt;&gt;&gt;</span>
+<span class="sd">    &gt;&gt;&gt; cumul_timing = CumulativeTimings()</span>
+<span class="sd">    &gt;&gt;&gt;</span>
+<span class="sd">    &gt;&gt;&gt; for i in range(4):</span>
+<span class="sd">    ...     with cumul_timing:</span>
+<span class="sd">    ...         sleep(i * 0.2)</span>
+<span class="sd">    &gt;&gt;&gt;</span>
+<span class="sd">    &gt;&gt;&gt;  # rounding is needed here because of the variability of the system clock timing</span>
+<span class="sd">    &gt;&gt;&gt; round(cumul_timing.elapsed, 1) == 0.6</span>
+<span class="sd">    True</span>
+<span class="sd">    &gt;&gt;&gt; [round(t, 1) for t in cumul_timing]</span>
+<span class="sd">    [0.0, 0.2, 0.4, 0.6]</span>
+
+
+<span class="sd">    You can also add some data to the accumulation by calling the instance of CumulativeTimings</span>
+<span class="sd">    Note: Calling cumul_timing to tell it to store some data for a loop step does have an overhead, so</span>
+
+<span class="sd">    &gt;&gt;&gt; cumul_timing = CumulativeTimings()</span>
+<span class="sd">    &gt;&gt;&gt; for i in range(4):</span>
+<span class="sd">    ...     with cumul_timing:</span>
+<span class="sd">    ...         sleep(i * 0.2)</span>
+<span class="sd">    ...     cumul_timing.append_data(f&quot;index: {i}&quot;)</span>
+<span class="sd">    &gt;&gt;&gt;</span>
+<span class="sd">    &gt;&gt;&gt; list(zip((round(t, 1) for t in cumul_timing), cumul_timing.data_store))</span>
+<span class="sd">    [(0.0, &#39;index: 0&#39;), (0.2, &#39;index: 1&#39;), (0.4, &#39;index: 2&#39;), (0.6, &#39;index: 3&#39;)]</span>
+
+<span class="sd">    The data store can also be supplied explicitly -- any object with ``append``</span>
+<span class="sd">    and ``__len__`` will do:</span>
+
+<span class="sd">    &gt;&gt;&gt; cumul_timing = CumulativeTimings(datas=[])</span>
+<span class="sd">    &gt;&gt;&gt; with cumul_timing:</span>
+<span class="sd">    ...     sleep(0.1)</span>
+<span class="sd">    &gt;&gt;&gt; cumul_timing.append_data(&#39;first&#39;)</span>
+<span class="sd">    &gt;&gt;&gt; cumul_timing.data_store</span>
+<span class="sd">    [&#39;first&#39;]</span>
+
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="n">no_data</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="s2">&quot;NoData&quot;</span><span class="p">,</span> <span class="p">(),</span> <span class="p">{})</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">datas</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">datas</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">assert</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">datas</span><span class="p">,</span> <span class="s2">&quot;append&quot;</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">datas</span><span class="p">,</span> <span class="s2">&quot;__len__&quot;</span><span class="p">),</span> <span class="p">(</span>
+                <span class="s2">&quot;data_store needs to have methods: append and __len__&quot;</span>
+            <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">datas</span> <span class="o">=</span> <span class="n">datas</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">datas</span> <span class="o">=</span> <span class="nb">list</span><span class="p">()</span>
+
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">data_store</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;The store the timings&#39; accompanying data is accumulated in.</span>
+
+<span class="sd">        Canonical (and documented) name for the ``datas`` attribute, which is</span>
+<span class="sd">        kept as-is for backwards compatibility.</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">datas</span>
+
+<div class="viewcode-block" id="CumulativeTimings.append_data">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.CumulativeTimings.append_data">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">append_data</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">data</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Append data to the data_store.</span>
+
+<span class="sd">        The purpose of this function is to be able to save the context (usually the inputs) the function call that is</span>
+<span class="sd">        being timed.</span>
+
+<span class="sd">        Will raise an assertion error if length of datas (+1) doesn&#39;t equal the current length of the CumulativeTimings</span>
+<span class="sd">        list. This is so as to avoid misalignments between timing and data</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">assert</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">datas</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">),</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">&quot;append_data can only be called if your data_store has exactly one less item than your timings list. &quot;</span>
+            <span class="sa">f</span><span class="s2">&quot;What you have is len(self.data_store)=</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">datas</span><span class="p">)</span><span class="si">}</span><span class="s2"> &quot;</span>
+            <span class="sa">f</span><span class="s2">&quot;and len(self)=</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">datas</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">data</span><span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__exit__</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="time_multiple_calls">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.time_multiple_calls">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">time_multiple_calls</span><span class="p">(</span>
+    <span class="n">func</span><span class="p">,</span> <span class="n">arguments</span><span class="p">,</span> <span class="n">return_func_args</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">include_func_output</span><span class="o">=</span><span class="kc">True</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+<span class="sd">    Feed collections of arguments to a function, measure how much time it takes to run,</span>
+<span class="sd">    and output the timings (and possible function inputs and outputs).</span>
+
+<span class="sd">    :param func: Function that will be called on all argument combinations</span>
+<span class="sd">    :param arguments: an iterable of (position) arguments to feed to func</span>
+<span class="sd">    :param return_func_args: Whether to return the arguments</span>
+<span class="sd">    :param include_func_output: Whether to include the output of the function in the</span>
+<span class="sd">    :return:</span>
+
+<span class="sd">    &gt;&gt;&gt; from time import sleep</span>
+<span class="sd">    &gt;&gt;&gt; def func(i, j):</span>
+<span class="sd">    ...     t = i * j</span>
+<span class="sd">    ...     sleep(t)</span>
+<span class="sd">    ...     return t</span>
+<span class="sd">    &gt;&gt;&gt; timings, args = time_multiple_calls(func, [(0.2, 0.5), (0.5, 0.8), (0.5, 2)])</span>
+<span class="sd">    &gt;&gt;&gt;</span>
+<span class="sd">    &gt;&gt;&gt; [round(t, 1) for t in timings]</span>
+<span class="sd">    [0.1, 0.4, 1.0]</span>
+<span class="sd">    &gt;&gt;&gt; args</span>
+<span class="sd">    [(0.2, 0.5, 0.1), (0.5, 0.8, 0.4), (0.5, 2, 1.0)]</span>
+
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="k">if</span> <span class="n">return_func_args</span> <span class="ow">or</span> <span class="n">include_func_output</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">return_func_args</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">include_func_output</span><span class="p">:</span>
+                <span class="n">output_kind</span> <span class="o">=</span> <span class="s2">&quot;func_args_and_output&quot;</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">output_kind</span> <span class="o">=</span> <span class="s2">&quot;func_args&quot;</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">output_kind</span> <span class="o">=</span> <span class="s2">&quot;func_output&quot;</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">output_kind</span> <span class="o">=</span> <span class="s2">&quot;only_timings&quot;</span>
+    <span class="n">cumul_timing</span> <span class="o">=</span> <span class="n">CumulativeTimings</span><span class="p">()</span>
+    <span class="k">for</span> <span class="n">func_args</span> <span class="ow">in</span> <span class="n">arguments</span><span class="p">:</span>
+        <span class="k">with</span> <span class="n">cumul_timing</span><span class="p">:</span>
+            <span class="n">func_output</span> <span class="o">=</span> <span class="n">func</span><span class="p">(</span><span class="o">*</span><span class="n">func_args</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">output_kind</span> <span class="o">!=</span> <span class="s2">&quot;only_timings&quot;</span><span class="p">:</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="kc">None</span>
+            <span class="k">if</span> <span class="n">output_kind</span> <span class="o">==</span> <span class="s2">&quot;func_args_and_output&quot;</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="p">(</span><span class="o">*</span><span class="n">func_args</span><span class="p">,</span> <span class="n">func_output</span><span class="p">)</span>
+            <span class="k">elif</span> <span class="n">output_kind</span> <span class="o">==</span> <span class="s2">&quot;func_output&quot;</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="n">func_output</span>
+            <span class="k">elif</span> <span class="n">output_kind</span> <span class="o">==</span> <span class="s2">&quot;func_args&quot;</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="n">func_args</span>
+            <span class="n">cumul_timing</span><span class="o">.</span><span class="n">append_data</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">output_kind</span> <span class="o">!=</span> <span class="s2">&quot;only_timings&quot;</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">cumul_timing</span><span class="p">,</span> <span class="n">cumul_timing</span><span class="o">.</span><span class="n">datas</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">cumul_timing</span></div>
+
+
+
+<div class="viewcode-block" id="time_arg_combinations">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.time_arg_combinations">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">time_arg_combinations</span><span class="p">(</span>
+    <span class="n">func</span><span class="p">,</span> <span class="n">args_base</span><span class="p">,</span> <span class="n">return_func_args</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">include_func_output</span><span class="o">=</span><span class="kc">True</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+<span class="sd">    Feed combinations of arguments to a function, measure how much time it takes to run,</span>
+<span class="sd">    and output the timings (and possible function inputs and outputs.</span>
+
+<span class="sd">    :param func: Function that will be called on all argument combinations</span>
+<span class="sd">    :param args_base: a collection of iterables of arguments from which to create the combinatorial mesh</span>
+<span class="sd">    :param include_func_output: Whether to include the output of the function in the</span>
+<span class="sd">    :return:</span>
+
+<span class="sd">    &gt;&gt;&gt; from time import sleep</span>
+<span class="sd">    &gt;&gt;&gt; def func(i, j):</span>
+<span class="sd">    ...     t = i * j</span>
+<span class="sd">    ...     sleep(t)</span>
+<span class="sd">    ...     return t</span>
+<span class="sd">    &gt;&gt;&gt; timings, args = time_arg_combinations(func, args_base=([0.1, 0.2], [2, 5]))</span>
+<span class="sd">    &gt;&gt;&gt;</span>
+<span class="sd">    &gt;&gt;&gt; [round(t, 1) for t in timings]</span>
+<span class="sd">    [0.2, 0.5, 0.4, 1.0]</span>
+<span class="sd">    &gt;&gt;&gt; args</span>
+<span class="sd">    [(0.1, 2, 0.2), (0.1, 5, 0.5), (0.2, 2, 0.4), (0.2, 5, 1.0)]</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="k">return</span> <span class="n">time_multiple_calls</span><span class="p">(</span>
+        <span class="n">func</span><span class="p">,</span>
+        <span class="n">product</span><span class="p">(</span><span class="o">*</span><span class="n">args_base</span><span class="p">),</span>
+        <span class="n">return_func_args</span><span class="o">=</span><span class="n">return_func_args</span><span class="p">,</span>
+        <span class="n">include_func_output</span><span class="o">=</span><span class="n">include_func_output</span><span class="p">,</span>
+    <span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="TimerAndFeedback">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.TimerAndFeedback">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">TimerAndFeedback</span><span class="p">(</span><span class="n">TimedContext</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Context manager that will serve as a timer, with custom feedback prints (or logging, or any callback)</span>
+<span class="sd">    &gt;&gt;&gt; with TimerAndFeedback():</span>
+<span class="sd">    ...     time.sleep(0.5)</span>
+<span class="sd">    Took 0.5 seconds</span>
+<span class="sd">    &gt;&gt;&gt; with TimerAndFeedback(&quot;doing something...&quot;, &quot;... finished doing that thing&quot;):</span>
+<span class="sd">    ...     time.sleep(0.5)</span>
+<span class="sd">    doing something...</span>
+<span class="sd">    ... finished doing that thing</span>
+<span class="sd">    Took 0.5 seconds</span>
+<span class="sd">    &gt;&gt;&gt; with TimerAndFeedback(verbose=False) as feedback:</span>
+<span class="sd">    ...     time.sleep(1)</span>
+<span class="sd">    &gt;&gt;&gt; # but you still have access to some stats through feedback object (like elapsed, started, etc.)</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start_msg</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="n">end_msg</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="n">verbose</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">print_func</span><span class="o">=</span><span class="nb">print</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">start_msg</span> <span class="o">=</span> <span class="n">start_msg</span>
+        <span class="k">if</span> <span class="n">end_msg</span><span class="p">:</span>
+            <span class="n">end_msg</span> <span class="o">+=</span> <span class="s2">&quot;</span><span class="se">\n</span><span class="s2">&quot;</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">end_msg</span> <span class="o">=</span> <span class="n">end_msg</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span> <span class="o">=</span> <span class="n">verbose</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">print_func</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="n">print_func</span>  <span class="c1"># change print_func if you want to log, etc. instead</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">print_if_verbose</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span><span class="p">:</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">args</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">print_func</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__enter__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">print_if_verbose</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">start_msg</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__enter__</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__exit__</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">print_if_verbose</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">end_msg</span> <span class="o">+</span> <span class="sa">f</span><span class="s2">&quot;Took </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span><span class="si">:</span><span class="s2">0.1f</span><span class="si">}</span><span class="s2"> seconds&quot;</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;elapsed=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span><span class="si">}</span><span class="s2"> (start=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">start</span><span class="si">}</span><span class="s2">, end=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">end</span><span class="si">}</span><span class="s2">)&quot;</span></div>
+
+
+
+<div class="viewcode-block" id="TimerAndCallback">
+<a class="viewcode-back" href="../module_docs/lag.html#lag.TimerAndCallback">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">TimerAndCallback</span><span class="p">(</span><span class="n">TimedContext</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Context manager that will serve as a timer, with a custom callback called on exit</span>
+
+<span class="sd">    The callback is usually meant to have some side effect like logging or storing information.</span>
+
+<span class="sd">    &gt;&gt;&gt; # run some loop, accumulating timing</span>
+<span class="sd">    &gt;&gt;&gt; from time import sleep</span>
+<span class="sd">    &gt;&gt;&gt; cumul = list()</span>
+<span class="sd">    &gt;&gt;&gt; for i in range(4):</span>
+<span class="sd">    ...    with TimerAndCallback(cumul.append) as t:</span>
+<span class="sd">    ...        sleep(i * 0.2)</span>
+<span class="sd">    &gt;&gt;&gt; # since system timing is not precise, we&#39;ll need to round our numbers to assert them, so:</span>
+<span class="sd">    &gt;&gt;&gt; # See that you can always see what the timing was in the elapsed attribute</span>
+<span class="sd">    &gt;&gt;&gt; assert round(t.elapsed, 1) == 0.6</span>
+<span class="sd">    &gt;&gt;&gt; # but the point of this demo is to show that cumul now holds all the timings</span>
+<span class="sd">    &gt;&gt;&gt; assert [round(x, 1) for x in cumul] == [0.0, 0.2, 0.4, 0.6]</span>
+
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">callback</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">callback</span> <span class="o">=</span> <span class="n">callback</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">extra_callback_data</span> <span class="o">=</span> <span class="kc">None</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__exit__</span><span class="p">()</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">extra_callback_data</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">callback</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">extra_callback_data</span><span class="p">))</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">callback</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">elapsed</span><span class="p">)</span></div>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p></p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
