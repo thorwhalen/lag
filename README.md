@@ -17,11 +17,12 @@ that add some functionality to it: `CumulativeTimings, TimerAndFeedback, TimerAn
 Starts a counter on enter and stores the elapsed time on exit.
  
 ```pydocstring
->>> from lag import TimedContext, round_up_to_two_digits
+>>> from lag import TimedContext
 >>> from time import sleep
 >>> with TimedContext() as tc:
 ...     sleep(0.5)
->>> round_up_to_two_digits(tc.elapsed)
+>>> round(tc.elapsed, 1)
+0.5
 ```
 
 ## CumulativeTimings
@@ -41,10 +42,10 @@ but also a list (which will contain the an accumulation of the timings the insta
 ...     with cumul_timing:
 ...         sleep(i * 0.2)
 >>>
->>>  # round_up_to_two_digits it needed here because of the variability of the system clock timing
->>> round_up_to_two_digits(cumul_timing.elapsed) == 0.6
+>>>  # rounding is needed here because of the variability of the system clock timing
+>>> round(cumul_timing.elapsed, 1) == 0.6
 True
->>> list(map(round_up_to_two_digits, cumul_timing))
+>>> [round(t, 1) for t in cumul_timing]
 [0.0, 0.2, 0.4, 0.6]
 ```
 
@@ -60,7 +61,7 @@ Note: Calling cumul_timing to tell it to store some data for a loop step does ha
 ...         sleep(i * 0.2)
 ...     cumul_timing.append_data(f"index: {i}")
 >>>
->>> list(zip(map(round_up_to_two_digits, cumul_timing), cumul_timing.data_store))
+>>> list(zip((round(t, 1) for t in cumul_timing), cumul_timing.data_store))
 [(0.0, 'index: 0'), (0.2, 'index: 1'), (0.4, 'index: 2'), (0.6, 'index: 3')]
 ```
 
@@ -78,12 +79,12 @@ measures how much time it takes to run, and output the timings (and possible fun
 ...     t = i * j
 ...     sleep(t)
 ...     return t
->>> timings, args = time_multiple_calls(func, [(0.2, 0.3), (0.5, 0.8), (0.5, 2)])
+>>> timings, args = time_multiple_calls(func, [(0.2, 0.5), (0.5, 0.8), (0.5, 2)])
 >>>
->>> list(map(round_up_to_two_digits, timings))
-[0.06, 0.4, 1.0]
+>>> [round(t, 1) for t in timings]
+[0.1, 0.4, 1.0]
 >>> args
-[(0.2, 0.3, 0.06), (0.5, 0.8, 0.4), (0.5, 2, 1.0)]
+[(0.2, 0.5, 0.1), (0.5, 0.8, 0.4), (0.5, 2, 1.0)]
 ```
 
 `time_arg_combinations' uses the above to feed combinations of arguments to a function.
@@ -97,7 +98,7 @@ measures how much time it takes to run, and output the timings (and possible fun
 ...     return t
 >>> timings, args = time_arg_combinations(func, args_base=([0.1, 0.2], [2, 5]))
 >>>
->>> list(map(round_up_to_two_digits, timings))
+>>> [round(t, 1) for t in timings]
 [0.2, 0.5, 0.4, 1.0]
 >>> args
 [(0.1, 2, 0.2), (0.1, 5, 0.5), (0.2, 2, 0.4), (0.2, 5, 1.0)]
@@ -111,15 +112,15 @@ Context manager that will serve as a timer, with custom feedback prints (or logg
 >>> from lag import TimerAndFeedback
 >>> from time import sleep
 >>> with TimerAndFeedback():
-...     time.sleep(0.5)
+...     sleep(0.5)
 Took 0.5 seconds
 >>> with TimerAndFeedback("doing something...", "... finished doing that thing"):
-...     time.sleep(0.5)
+...     sleep(0.5)
 doing something...
 ... finished doing that thing
 Took 0.5 seconds
 >>> with TimerAndFeedback(verbose=False) as feedback:
-...     time.sleep(1)
+...     sleep(1)
 >>> # but you still have access to some stats through feedback object (like elapsed, started, etc.)
 ```
 
@@ -140,9 +141,9 @@ The callback is usually meant to have some side effect like logging or storing i
 ...        sleep(i * 0.2)
 >>> # since system timing is not precise, we'll need to round our numbers to assert them, so:
 >>> # See that you can always see what the timing was in the elapsed attribute
->>> assert round_up_to_two_digits(t.elapsed) == 0.6
+>>> assert round(t.elapsed, 1) == 0.6
 >>> # but the point of this demo is to show that cumul now holds all the timings
->>> assert list(map(round_up_to_two_digits, cumul)) == [0.0, 0.2, 0.4, 0.6]
+>>> assert [round(x, 1) for x in cumul] == [0.0, 0.2, 0.4, 0.6]
 ```
 
 
