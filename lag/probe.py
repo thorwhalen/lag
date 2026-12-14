@@ -1,0 +1,459 @@
+"""Run measurement probes from a spec, and report on what they measured.
+
+A **spec** describes one system's probes. It is a mapping (or a JSON or YAML file):
+
+.. code-block:: yaml
+
+    system: demo
+    version_cmd: [git, rev-parse, --short, HEAD]   # optional: what is being measured
+    defaults: {repeats: 5, warmup: 1, timeout_s: 600, mem_limit_mb: 2048}
+    probes:
+      - id: startup
+        cmd: [python, -c, "import json"]
+      - id: match
+        call: mypkg.bench:match_ten_lines          # run isolated in a subprocess
+        kwargs: {k: 5}
+    slos:
+      - {probe: match, metric: wall_s, stat: p95, max: 2.0}
+
+Each repeat of each probe is a subprocess, timed from outside (``wall_s``) and
+watched for memory (``peak_rss_mb``): when it passes ``mem_limit_mb`` it is killed
+and the line says ``killed-memory``, so a heavy probe is the first thing to die,
+never the machine. If the probe prints a JSON object as its last line of output,
+its numeric entries become metrics too (``{"hits": 40, "lookups": 50}``, or
+``{"hit_rate": {"value": 0.8, "n": 50}}``), which is how a probe reports what only
+it can see: cache hits, matches found, rows read.
+
+A ``call`` probe runs ``module:function`` through ``python -m lag call`` in a fresh
+interpreter; the function's own duration is reported as ``call_s`` (without the
+import), and a mapping it returns is reported like printed JSON.
+
+>>> import sys
+>>> spec = {'system': 'demo', 'defaults': {'repeats': 3, 'warmup': 0},
+...         'probes': [{'id': 'hello', 'cmd': [sys.executable, '-c',
+...                     'import json; print(json.dumps({"rows": 7}))']}]}
+>>> lines = run_spec(spec, log=[])
+>>> sorted({l['metric'] for l in lines})
+['peak_rss_mb', 'rows', 'wall_s']
+>>> [l['value'] for l in lines if l['metric'] == 'rows']
+[7, 7, 7]
+
+The runner is one keyword argument (``runner=``): the default is
+:func:`subprocess_runner`; another one (hyperfine, pyperf, a remote host) only has
+to take a command and the limits and return the same small result mapping.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+
+from lag.compare import check_slo, compare, summarize
+from lag.record import JsonlLog, default_log, measurement_line, now_iso, runs
+
+DFLT_PROBE = {"repeats": 5, "warmup": 1, "timeout_s": 600.0, "mem_limit_mb": None}
+#: The most probes run at once. Heavy measurement must not starve the machine.
+MAX_WORKERS = 2
+_POLL_S = 0.05
+_RSS_EVERY_S = 0.25
+
+Runner = Callable[..., Mapping[str, Any]]
+
+
+# --------------------------------------------------------------------------- spec
+
+
+def load_spec(spec: str | Path | Mapping[str, Any]) -> dict[str, Any]:
+    """A spec as a dict, from a mapping, a ``.json`` file or a ``.yaml`` file."""
+    if isinstance(spec, Mapping):
+        return dict(spec)
+    path = Path(spec).expanduser()
+    text = path.read_text(encoding="utf-8")
+    if path.suffix in {".yaml", ".yml"}:
+        try:
+            import yaml
+        except ImportError as error:  # pragma: no cover - depends on the env
+            raise ImportError(
+                "A YAML spec needs PyYAML: pip install 'lag[spec]', "
+                "or write the spec as JSON."
+            ) from error
+        loaded = yaml.safe_load(text)
+    else:
+        loaded = json.loads(text)
+    loaded = dict(loaded or {})
+    loaded.setdefault("_dir", str(path.parent))
+    return loaded
+
+
+def _probe_settings(probe: Mapping[str, Any], spec: Mapping[str, Any]) -> dict:
+    settings = {**DFLT_PROBE, **spec.get("defaults", {}), **probe}
+    if "id" not in settings:
+        raise ValueError(f"every probe needs an 'id': {dict(probe)}")
+    if ("cmd" in settings) == ("call" in settings):
+        raise ValueError(f"probe {settings['id']!r} needs exactly one of 'cmd' or 'call'")
+    return settings
+
+
+def _command(settings: Mapping[str, Any]) -> list[str]:
+    if "cmd" in settings:
+        cmd = settings["cmd"]
+        return shlex.split(cmd) if isinstance(cmd, str) else [str(c) for c in cmd]
+    payload = json.dumps(settings.get("kwargs") or {})
+    return [sys.executable, "-m", "lag", "call", settings["call"], payload]
+
+
+# ------------------------------------------------------------------------- runner
+
+
+def _rss_mb(pid: int) -> float | None:
+    """Resident memory of a live process in MB, from ``ps`` (macOS and Linux)."""
+    try:
+        out = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        ).stdout.strip()
+        return int(out) / 1024 if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _maxrss_mb(rusage) -> float:
+    # ru_maxrss is bytes on macOS, kilobytes on Linux.
+    scale = 1024 * 1024 if sys.platform == "darwin" else 1024
+    return rusage.ru_maxrss / scale
+
+
+def _limit_address_space(mem_limit_mb):
+    """A preexec hook that caps the child's address space where the OS enforces it."""
+    if not mem_limit_mb or not sys.platform.startswith("linux"):
+        return None
+
+    def _set():
+        import resource
+
+        limit = int(mem_limit_mb * 1024 * 1024)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return _set
+
+
+def subprocess_runner(
+    cmd: list[str],
+    *,
+    timeout_s: float | None = None,
+    mem_limit_mb: float | None = None,
+    cwd: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run one command, timed from outside, killed past its time or memory limit.
+
+    Memory is watched by polling the process's resident size (every platform) and,
+    on Linux, also capped with ``RLIMIT_AS``. Only the process itself is watched,
+    not processes it starts.
+    """
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        start = time.perf_counter()
+        proc = subprocess.Popen(
+            cmd,
+            stdout=out,
+            stderr=err,
+            cwd=cwd,
+            env={**os.environ, **(env or {})},
+            preexec_fn=_limit_address_space(mem_limit_mb),
+        )
+        status, peak, last_rss = "ok", 0.0, 0.0
+        rusage = None
+        while True:
+            pid, wait_status, rusage = os.wait4(proc.pid, os.WNOHANG)
+            elapsed = time.perf_counter() - start
+            if pid:
+                proc.returncode = os.waitstatus_to_exitcode(wait_status)
+                break
+            if timeout_s and elapsed > timeout_s:
+                status = "timeout"
+            elif mem_limit_mb and elapsed - last_rss >= _RSS_EVERY_S:
+                last_rss = elapsed
+                rss = _rss_mb(proc.pid)
+                if rss:
+                    peak = max(peak, rss)
+                    if rss > mem_limit_mb:
+                        status = "killed-memory"
+            if status != "ok":
+                proc.kill()
+                _, wait_status, rusage = os.wait4(proc.pid, 0)
+                proc.returncode = os.waitstatus_to_exitcode(wait_status)
+                break
+            time.sleep(_POLL_S)
+        wall = time.perf_counter() - start
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read().decode("utf-8", "replace")
+        stderr = err.read().decode("utf-8", "replace")
+    if status == "ok" and proc.returncode != 0:
+        status = "error"
+    peak = max(peak, _maxrss_mb(rusage)) if rusage else peak
+    return {
+        "status": status,
+        "exit": proc.returncode,
+        "wall_s": wall,
+        "peak_rss_mb": peak,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+
+
+def _reported_metrics(stdout: str) -> dict[str, dict[str, Any]]:
+    """Numeric entries of the last JSON object printed, as {metric: {value, n?, unit?}}."""
+    for text in reversed(stdout.strip().splitlines()):
+        text = text.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            continue
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            return {}
+        metrics = {}
+        for key, value in payload.items():
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                metrics[key] = {"value": value}
+            elif isinstance(value, Mapping) and isinstance(value.get("value"), (int, float)):
+                metrics[key] = {k: value[k] for k in ("value", "n", "unit") if k in value}
+        return metrics
+    return {}
+
+
+# --------------------------------------------------------------------------- run
+
+
+def new_run_id() -> str:
+    """A run id that sorts by time: ``20261214T101500Z-1a2b3c``."""
+    stamp = now_iso().replace("-", "").replace(":", "").replace("+0000", "Z")
+    return f"{stamp.split('+')[0]}-{uuid.uuid4().hex[:6]}"
+
+
+def _version(spec: Mapping[str, Any]) -> str | None:
+    if spec.get("version"):
+        return str(spec["version"])
+    cmd = spec.get("version_cmd")
+    if not cmd:
+        return None
+    cmd = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
+    try:
+        return subprocess.run(
+            cmd, capture_output=True, text=True, timeout=30, cwd=spec.get("cwd") or spec.get("_dir")
+        ).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def run_probe(
+    probe: Mapping[str, Any],
+    spec: Mapping[str, Any],
+    *,
+    run: str,
+    version: str | None = None,
+    runner: Runner = subprocess_runner,
+) -> list[dict[str, Any]]:
+    """All repeats of one probe, as measurement lines (warm-up repeats included, marked)."""
+    settings = _probe_settings(probe, spec)
+    cmd = _command(settings)
+    system = spec.get("system", "unnamed")
+    cwd = settings.get("cwd") or spec.get("cwd") or spec.get("_dir")
+    env = {**spec.get("env", {}), **settings.get("env", {})}
+    warmup, repeats = int(settings["warmup"]), int(settings["repeats"])
+    lines: list[dict[str, Any]] = []
+    for index in range(warmup + repeats):
+        result = runner(
+            cmd,
+            timeout_s=settings["timeout_s"],
+            mem_limit_mb=settings["mem_limit_mb"],
+            cwd=cwd,
+            env=env,
+        )
+        common = dict(
+            run=run,
+            repeat=index - warmup,
+            warm=index >= warmup if warmup else None,
+            version=version,
+        )
+        ok = result["status"] == "ok"
+        context = {"exit": result["exit"]}
+        if not ok:
+            context["stderr_tail"] = result.get("stderr", "")[-400:]
+        lines.append(
+            measurement_line(
+                system, settings["id"], "wall_s", result["wall_s"], unit="s",
+                status=result["status"], context=context, **common,
+            )
+        )
+        lines.append(
+            measurement_line(
+                system, settings["id"], "peak_rss_mb", result.get("peak_rss_mb"),
+                unit="MB", status=result["status"], **common,
+            )
+        )
+        if ok:
+            for metric, fields in _reported_metrics(result.get("stdout", "")).items():
+                lines.append(
+                    measurement_line(
+                        system, settings["id"], metric, fields["value"],
+                        unit=fields.get("unit", ""), n=fields.get("n"), **common,
+                    )
+                )
+        if result["status"] in {"timeout", "killed-memory"}:
+            break  # a probe that blew a limit once will do it again: stop spending
+    return lines
+
+
+def run_spec(
+    spec: str | Path | Mapping[str, Any],
+    *,
+    log: Any = None,
+    probes: Iterable[str] | None = None,
+    workers: int = 1,
+    runner: Runner = subprocess_runner,
+) -> list[dict[str, Any]]:
+    """Run a spec's probes, append their lines to ``log``, and return them.
+
+    ``log`` is anything with ``extend`` (a list, a :class:`~lag.record.JsonlLog`);
+    by default the system's log under the data root. ``workers`` runs that many
+    probes at once, at most :data:`MAX_WORKERS`.
+    """
+    spec = load_spec(spec)
+    if log is None:
+        log = JsonlLog(spec["log"]) if spec.get("log") else default_log(spec.get("system", "unnamed"))
+    wanted = set(probes) if probes else None
+    selected = [p for p in spec.get("probes", []) if wanted is None or p.get("id") in wanted]
+    if wanted and len(selected) != len(wanted):
+        known = [p.get("id") for p in spec.get("probes", [])]
+        raise KeyError(f"unknown probe(s) {sorted(wanted - set(known))}; known: {known}")
+    run, version = new_run_id(), _version(spec)
+    workers = max(1, min(int(workers), MAX_WORKERS))
+
+    def one(probe):
+        return run_probe(probe, spec, run=run, version=version, runner=runner)
+
+    if workers == 1:
+        batches = [one(p) for p in selected]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            batches = list(pool.map(one, selected))
+    lines = [line for batch in batches for line in batch]
+    for line in lines:
+        line.setdefault("context", {})["host_os"] = platform.system()
+    log.extend(lines)
+    return lines
+
+
+# ------------------------------------------------------------------------ report
+
+
+def _values(lines, run, probe, metric):
+    return [
+        l["value"]
+        for l in lines
+        if l.get("run") == run and l.get("probe") == probe and l.get("metric") == metric
+        and l.get("status") == "ok" and l.get("warm") is not False and l.get("value") is not None
+    ]
+
+
+def report(
+    lines: Iterable[Mapping[str, Any]],
+    *,
+    run: str | None = None,
+    baseline: str | None = None,
+    slos: Iterable[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Summarise one run (the latest by default) and compare it with a baseline run.
+
+    The baseline defaults to the run before. Warm-up repeats and failed
+    measurements are left out of every figure and counted under ``failed``.
+    """
+    lines = list(lines)
+    order = runs(lines)
+    if not order:
+        return {"runs": 0}
+    run = run or order[-1]
+    if baseline is None and run in order and order.index(run) > 0:
+        baseline = order[order.index(run) - 1]
+    current = [l for l in lines if l.get("run") == run]
+    keys = sorted({(l["probe"], l["metric"]) for l in current})
+    rows = []
+    for probe, metric in keys:
+        values = _values(lines, run, probe, metric)
+        units = {l.get("unit", "") for l in current if l["probe"] == probe and l["metric"] == metric}
+        failed = sum(
+            1 for l in current
+            if l["probe"] == probe and l["metric"] == metric and l.get("status") != "ok"
+        )
+        row = {"probe": probe, "metric": metric, "unit": units.pop() if units else "",
+               **summarize(values), "failed": failed}
+        if baseline:
+            row["vs_baseline"] = compare(_values(lines, baseline, probe, metric), values)
+        rows.append(row)
+    checks = []
+    for slo in slos:
+        values = _values(lines, run, slo["probe"], slo.get("metric", "wall_s"))
+        checks.append({**dict(slo), **check_slo(values, slo)})
+    system = current[0].get("system") if current else None
+    version = next((l.get("version") for l in current if l.get("version")), None)
+    return {"system": system, "run": run, "version": version, "baseline": baseline,
+            "rows": rows, "slos": checks}
+
+
+def _fmt(value, digits=3):
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        return f"{value:.{digits}g}"
+    return str(value)
+
+
+def render_markdown(rep: Mapping[str, Any]) -> str:
+    """A report as a Markdown table (one row per probe and metric), then the SLOs."""
+    if not rep.get("rows"):
+        return "No measurements."
+    head = f"Run `{rep['run']}` of `{rep['system']}`"
+    if rep.get("version"):
+        head += f" at `{rep['version']}`"
+    if rep.get("baseline"):
+        head += f", compared with `{rep['baseline']}`"
+    out = [head + ".", "",
+           "| probe | metric | n | median | p95 | IQR | failed | vs baseline |",
+           "|---|---|---|---|---|---|---|---|"]
+    for row in rep["rows"]:
+        vs = row.get("vs_baseline") or {}
+        if vs.get("verdict") in {"lower", "higher"}:
+            vs_text = f"{vs['verdict']} ({_fmt(vs['before'])} → {_fmt(vs['after'])})"
+        else:
+            vs_text = vs.get("verdict", "-")
+        unit = f" {row['unit']}" if row.get("unit") else ""
+        out.append(
+            f"| {row['probe']} | {row['metric']}{unit} | {row.get('n', 0)} | "
+            f"{_fmt(row.get('median'))} | {_fmt(row.get('p95'))} | {_fmt(row.get('iqr'))} | "
+            f"{row['failed']} | {vs_text} |"
+        )
+    if rep.get("slos"):
+        out += ["", "| SLO | stat | bound | observed | n | met |", "|---|---|---|---|---|---|"]
+        for s in rep["slos"]:
+            bound = f"≤ {s['max']}" if "max" in s else f"≥ {s.get('min')}"
+            met = {True: "yes", False: "NO", None: "unknown"}[s["met"]]
+            out.append(
+                f"| {s['probe']} {s.get('metric', 'wall_s')} | {s['stat']} | {bound} | "
+                f"{_fmt(s.get('observed'))} | {s['n']} | {met} |"
+            )
+    return "\n".join(out)
