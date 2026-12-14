@@ -148,3 +148,34 @@ The callback is usually meant to have some side effect like logging or storing i
 
 
 
+
+# Measuring a system over time: probes, measurement lines, reports
+
+`lag` also runs **probes**: commands or `module:function` calls described in a spec, each repeated with a warm-up, a timeout and a per-process memory limit (the probe is killed first, never the machine). Every observation becomes one **measurement line** in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs `pip install lag[spec]`; JSON needs nothing).
+
+```yaml
+# demo.yaml
+system: demo
+version_cmd: [git, rev-parse, --short, HEAD]
+defaults: {repeats: 5, warmup: 1, timeout_s: 600, mem_limit_mb: 2048}
+probes:
+  - id: startup
+    cmd: [python, -c, "import json"]
+  - id: lookup
+    call: mypkg.bench:lookup_fifty        # timed alone, in a fresh interpreter
+slos:
+  - {probe: lookup, metric: call_s, stat: p95, max: 0.5}
+```
+
+```sh
+python -m lag run demo.yaml          # appends to ~/.local/share/lag/measurements/demo.jsonl
+python -m lag report ~/.local/share/lag/measurements/demo.jsonl
+```
+
+A probe that prints a JSON object as its last line reports its own metrics (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n": 50}}` with its denominator). The report gives, per probe and metric, n, median, p95 and IQR, and compares the run with the previous one: `lower` or `higher` only when a bootstrap interval of the difference excludes zero, `no detectable change` otherwise, and `insufficient data` below three values. From Python:
+
+```python
+from lag.probe import run_spec, report, render_markdown
+lines = run_spec('demo.yaml', log=[])          # any object with .extend is a log
+print(render_markdown(report(lines)))
+```

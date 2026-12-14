@@ -13,6 +13,15 @@ long its block took. The other tools extend it:
 - :func:`time_multiple_calls` / :func:`time_arg_combinations` -- time a function
   over several argument tuples, or over the combinatorial mesh of them.
 
+Measuring a system over time (the probe runner, standard library only):
+
+- :mod:`lag.probe` -- run a spec of probes (commands or ``module:function``
+  calls) with repeats, warm-up, a timeout and a per-process memory limit, append
+  one measurement line per observation, and report a run against the one before.
+- :mod:`lag.record` -- the measurement line and its append-only JSONL log.
+- :mod:`lag.compare` -- summaries, bootstrap intervals, Mann-Whitney, SLO checks.
+- ``python -m lag run SPEC`` / ``python -m lag report LOG`` from the shell.
+
 Note on the doctests below: they measure wall-clock time, which always overshoots
 the requested duration by some scheduler-dependent amount. They therefore round
 timings to one decimal (a 50ms tolerance) rather than asserting exact values.
