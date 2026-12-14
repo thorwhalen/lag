@@ -48,13 +48,16 @@ from __future__ import annotations
 import json
 import os
 import platform
+import math
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -64,8 +67,7 @@ from lag.record import JsonlLog, default_log, measurement_line, now_iso, runs
 DFLT_PROBE = {"repeats": 5, "warmup": 1, "timeout_s": 600.0, "mem_limit_mb": None}
 #: The most probes run at once. Heavy measurement must not starve the machine.
 MAX_WORKERS = 2
-_POLL_S = 0.05
-_RSS_EVERY_S = 0.25
+_WATCH_S = 0.1
 
 Runner = Callable[..., Mapping[str, Any]]
 
@@ -135,20 +137,6 @@ def _maxrss_mb(rusage) -> float:
     return rusage.ru_maxrss / scale
 
 
-def _limit_address_space(mem_limit_mb):
-    """A preexec hook that caps the child's address space where the OS enforces it."""
-    if not mem_limit_mb or not sys.platform.startswith("linux"):
-        return None
-
-    def _set():
-        import resource
-
-        limit = int(mem_limit_mb * 1024 * 1024)
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-
-    return _set
-
-
 def subprocess_runner(
     cmd: list[str],
     *,
@@ -159,9 +147,13 @@ def subprocess_runner(
 ) -> dict[str, Any]:
     """Run one command, timed from outside, killed past its time or memory limit.
 
-    Memory is watched by polling the process's resident size (every platform) and,
-    on Linux, also capped with ``RLIMIT_AS``. Only the process itself is watched,
-    not processes it starts.
+    The wall time is stamped the moment the process is reaped (a blocking wait), so
+    it carries no polling delay. A watchdog thread enforces the limits: it kills the
+    whole process group past ``timeout_s``, or when the resident memory of the
+    process (sampled with ``ps``) passes ``mem_limit_mb``; a process that exits on
+    its own with a peak above the limit is also marked ``killed-memory``. The limit
+    is on resident memory, on every platform. On Linux the peak read at exit is an
+    upper bound (it may include the launcher's own resident size).
     """
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         start = time.perf_counter()
@@ -171,39 +163,53 @@ def subprocess_runner(
             stderr=err,
             cwd=cwd,
             env={**os.environ, **(env or {})},
-            preexec_fn=_limit_address_space(mem_limit_mb),
+            start_new_session=True,
         )
-        status, peak, last_rss = "ok", 0.0, 0.0
+        done = threading.Event()
+        reason: dict[str, Any] = {"status": "ok", "peak": 0.0}
+
+        def _kill(status):
+            reason["status"] = status
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+        def _watch():
+            while not done.wait(_WATCH_S):
+                elapsed = time.perf_counter() - start
+                if timeout_s and elapsed > timeout_s:
+                    return _kill("timeout")
+                if mem_limit_mb:
+                    rss = _rss_mb(proc.pid)
+                    if rss:
+                        reason["peak"] = max(reason["peak"], rss)
+                        if rss > mem_limit_mb:
+                            return _kill("killed-memory")
+
+        watcher = threading.Thread(target=_watch, daemon=True)
+        watcher.start()
         rusage = None
-        while True:
-            pid, wait_status, rusage = os.wait4(proc.pid, os.WNOHANG)
-            elapsed = time.perf_counter() - start
-            if pid:
-                proc.returncode = os.waitstatus_to_exitcode(wait_status)
-                break
-            if timeout_s and elapsed > timeout_s:
-                status = "timeout"
-            elif mem_limit_mb and elapsed - last_rss >= _RSS_EVERY_S:
-                last_rss = elapsed
-                rss = _rss_mb(proc.pid)
-                if rss:
-                    peak = max(peak, rss)
-                    if rss > mem_limit_mb:
-                        status = "killed-memory"
-            if status != "ok":
-                proc.kill()
-                _, wait_status, rusage = os.wait4(proc.pid, 0)
-                proc.returncode = os.waitstatus_to_exitcode(wait_status)
-                break
-            time.sleep(_POLL_S)
-        wall = time.perf_counter() - start
+        try:
+            _, wait_status, rusage = os.wait4(proc.pid, 0)
+            wall = time.perf_counter() - start
+            proc.returncode = os.waitstatus_to_exitcode(wait_status)
+        except BaseException:
+            _kill("error")
+            raise
+        finally:
+            done.set()
+            watcher.join()
         out.seek(0)
         err.seek(0)
         stdout = out.read().decode("utf-8", "replace")
         stderr = err.read().decode("utf-8", "replace")
-    if status == "ok" and proc.returncode != 0:
+    status = reason["status"]
+    peak = max(reason["peak"], _maxrss_mb(rusage)) if rusage else reason["peak"]
+    if status == "ok" and mem_limit_mb and peak > mem_limit_mb:
+        status = "killed-memory"
+    elif status == "ok" and proc.returncode != 0:
         status = "error"
-    peak = max(peak, _maxrss_mb(rusage)) if rusage else peak
     return {
         "status": status,
         "exit": proc.returncode,
@@ -212,6 +218,10 @@ def subprocess_runner(
         "stdout": stdout,
         "stderr": stderr,
     }
+
+
+#: Metric names the runner writes itself; a probe reporting one of these gets a prefix.
+RESERVED = frozenset({"wall_s", "peak_rss_mb"})
 
 
 def _reported_metrics(stdout: str) -> dict[str, dict[str, Any]]:
@@ -226,12 +236,14 @@ def _reported_metrics(stdout: str) -> dict[str, dict[str, Any]]:
             return {}
         metrics = {}
         for key, value in payload.items():
-            if isinstance(value, bool):
+            fields = value if isinstance(value, Mapping) else {"value": value}
+            number = fields.get("value")
+            if isinstance(number, bool) or not isinstance(number, (int, float)):
                 continue
-            if isinstance(value, (int, float)):
-                metrics[key] = {"value": value}
-            elif isinstance(value, Mapping) and isinstance(value.get("value"), (int, float)):
-                metrics[key] = {k: value[k] for k in ("value", "n", "unit") if k in value}
+            if not math.isfinite(number):
+                continue
+            name = f"reported_{key}" if key in RESERVED else key
+            metrics[name] = {k: fields[k] for k in ("value", "n", "unit") if k in fields}
         return metrics
     return {}
 
@@ -341,21 +353,29 @@ def run_spec(
     if wanted and len(selected) != len(wanted):
         known = [p.get("id") for p in spec.get("probes", [])]
         raise KeyError(f"unknown probe(s) {sorted(wanted - set(known))}; known: {known}")
+    for probe in selected:
+        _probe_settings(probe, spec)  # refuse a bad probe before anything runs
     run, version = new_run_id(), _version(spec)
     workers = max(1, min(int(workers), MAX_WORKERS))
+    lines: list[dict[str, Any]] = []
 
     def one(probe):
-        return run_probe(probe, spec, run=run, version=version, runner=runner)
+        batch = run_probe(probe, spec, run=run, version=version, runner=runner)
+        for line in batch:
+            line.setdefault("context", {}).update(host_os=platform.system(), workers=workers)
+        return batch
+
+    def keep(batch):
+        log.extend(batch)  # each probe's lines are kept as soon as it ends
+        lines.extend(batch)
 
     if workers == 1:
-        batches = [one(p) for p in selected]
+        for probe in selected:
+            keep(one(probe))
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            batches = list(pool.map(one, selected))
-    lines = [line for batch in batches for line in batch]
-    for line in lines:
-        line.setdefault("context", {})["host_os"] = platform.system()
-    log.extend(lines)
+            for future in as_completed([pool.submit(one, p) for p in selected]):
+                keep(future.result())
     return lines
 
 
@@ -407,8 +427,14 @@ def report(
         rows.append(row)
     checks = []
     for slo in slos:
-        values = _values(lines, run, slo["probe"], slo.get("metric", "wall_s"))
-        checks.append({**dict(slo), **check_slo(values, slo)})
+        metric = slo.get("metric", "wall_s")
+        values = _values(lines, run, slo["probe"], metric)
+        check = {**dict(slo), **check_slo(values, slo)}
+        failed = sum(1 for l in current if l["probe"] == slo["probe"] and l["metric"] == metric
+                     and l.get("status") != "ok")
+        if failed:
+            check.update(failed=failed, met=False)  # a failed repeat is a missed objective
+        checks.append(check)
     system = current[0].get("system") if current else None
     version = next((l.get("version") for l in current if l.get("version")), None)
     return {"system": system, "run": run, "version": version, "baseline": baseline,

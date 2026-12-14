@@ -30,7 +30,7 @@ import statistics
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 #: Fewer values than this on either side and a comparison says so instead of guessing.
-DFLT_MIN_N = 3
+DFLT_MIN_N = 5
 
 
 def _quantile(values: Sequence[float], q: float) -> float:
@@ -123,6 +123,8 @@ def mann_whitney(a: Sequence[float], b: Sequence[float]) -> dict[str, float]:
     0.012
     """
     n1, n2 = len(a), len(b)
+    if n1 < 1 or n2 < 1 or n1 + n2 < 3:
+        return {"U": float("nan"), "p": 1.0}
     pooled = sorted([(v, 0) for v in a] + [(v, 1) for v in b])
     ranks = [0.0] * len(pooled)
     tie_term = 0.0
@@ -162,7 +164,9 @@ def compare(
     """Compare two samples of one metric: did it move, which way, by how much?
 
     The verdict is ``lower`` or ``higher`` only when the bootstrap interval of the
-    difference excludes zero; otherwise ``no detectable change``. Whether lower is
+    difference excludes zero *and* the Mann-Whitney test agrees (p below ``alpha``);
+    otherwise ``no detectable change``. Below ``min_n`` values a side it is
+    ``insufficient data``, with ``need_n`` saying how many to collect. Whether lower is
     better depends on the metric, so the verdict names the direction, not a
     judgement.
     """
@@ -170,16 +174,17 @@ def compare(
     after = [float(v) for v in after if v is not None]
     result: dict[str, Any] = {"n_before": len(before), "n_after": len(after)}
     if len(before) < min_n or len(after) < min_n:
-        result["verdict"] = "insufficient data"
+        result.update(verdict="insufficient data", need_n=min_n)
         return result
     f = STATS[stat]
     b_stat, a_stat = f(before), f(after)
     lo, hi = _bootstrap_diff_ci(
         before, after, stat=f, n_boot=n_boot, alpha=alpha, seed=seed
     )
-    if lo > 0:
+    p = mann_whitney(before, after)["p"]
+    if lo > 0 and p < alpha:
         verdict = "higher"
-    elif hi < 0:
+    elif hi < 0 and p < alpha:
         verdict = "lower"
     else:
         verdict = "no detectable change"
@@ -191,7 +196,7 @@ def compare(
             "diff": a_stat - b_stat,
             "diff_ci": (lo, hi),
             "ratio": (a_stat / b_stat) if b_stat else None,
-            "mann_whitney_p": mann_whitney(before, after)["p"],
+            "mann_whitney_p": p,
             "verdict": verdict,
         }
     )
@@ -204,6 +209,8 @@ def check_slo(values: Sequence[float], slo: Mapping[str, Any]) -> dict[str, Any]
     ``slo`` names a ``stat`` (default ``p95``) and a bound, ``max`` or ``min``.
     With no values the answer is ``met: None``: not known is not met.
     """
+    if "max" not in slo and "min" not in slo:
+        raise ValueError(f"an SLO needs a 'max' or a 'min' bound: {dict(slo)}")
     stat = slo.get("stat", "p95")
     values = [float(v) for v in values if v is not None]
     out: dict[str, Any] = {"stat": stat, "n": len(values)}

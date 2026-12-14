@@ -35,7 +35,7 @@ def _call(target: str, payload: str | None) -> int:
     out = {"call_s": elapsed}
     if isinstance(result, dict):
         out.update(result)
-    print(json.dumps(out, default=str))
+    print("\n" + json.dumps(out, default=str))  # its own line, whatever came before
     return 0
 
 
@@ -77,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         spec = load_spec(args.spec)
         log = _log_for(spec, args.log)
         lines = run_spec(spec, log=log, probes=args.probe, workers=args.workers)
+        if not lines:
+            raise SystemExit("no probe ran: check the spec's probes and --probe")
         rep = report(list(log), run=lines[0]["run"] if lines else None, slos=spec.get("slos", ()))
         print(f"{len(lines)} lines appended to {log}", file=sys.stderr)
     else:

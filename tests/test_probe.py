@@ -43,8 +43,24 @@ def test_timeout_stops_the_probe(tmp_path):
 def test_memory_limit_kills_first():
     code = "import time; x = bytearray(300 * 1024 * 1024); time.sleep(3)"
     result = subprocess_runner([sys.executable, "-c", code], mem_limit_mb=100, timeout_s=10)
-    assert result["status"] in {"killed-memory", "error"}  # Linux: RLIMIT_AS makes it fail to allocate
+    assert result["status"] == "killed-memory"
     assert result["wall_s"] < 3
+
+
+def test_a_failed_repeat_fails_the_slo():
+    log = [{"run": "r", "system": "s", "probe": "p", "metric": "wall_s", "value": 0.1, "status": "ok"}
+           for _ in range(4)]
+    log.append({"run": "r", "system": "s", "probe": "p", "metric": "wall_s", "value": 9.0, "status": "timeout"})
+    check = report(log, slos=[{"probe": "p", "stat": "p95", "max": 1.0}])["slos"][0]
+    assert check["met"] is False and check["failed"] == 1
+
+
+def test_reserved_and_nonfinite_reported_metrics(tmp_path):
+    code = 'import json; print(json.dumps({"wall_s": 1, "x": float("nan"), "y": 2}))'
+    lines = run_spec(_spec(tmp_path, [{"id": "p", "cmd": [sys.executable, "-c", code],
+                                        "warmup": 0, "repeats": 1}]), log=[])
+    metrics = {l["metric"] for l in lines}
+    assert "reported_wall_s" in metrics and "y" in metrics and "x" not in metrics
 
 
 def test_error_status(tmp_path):
@@ -79,7 +95,8 @@ def test_report_compares_with_previous_run_and_checks_slo(tmp_path):
 def test_compare_no_change_and_insufficient():
     same = [1.0, 1.1, 0.9, 1.05, 0.95, 1.0]
     assert compare(same, list(reversed(same)))["verdict"] == "no detectable change"
-    assert compare([1.0], same)["verdict"] == "insufficient data"
+    short = compare([1.0, 1.0, 1.0], same)
+    assert short["verdict"] == "insufficient data" and short["need_n"] == 5
 
 
 def test_mann_whitney_symmetric():
