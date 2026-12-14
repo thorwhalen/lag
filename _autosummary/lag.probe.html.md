@@ -1,0 +1,137 @@
+# lag.probe
+
+Run measurement probes from a spec, and report on what they measured.
+
+A **spec** describes one system’s probes. It is a mapping (or a JSON or YAML file):
+
+```yaml
+system: demo
+version_cmd: [git, rev-parse, --short, HEAD]   # optional: what is being measured
+defaults: {repeats: 5, warmup: 1, timeout_s: 600, mem_limit_mb: 2048}
+probes:
+  - id: startup
+    cmd: [python, -c, "import json"]
+  - id: match
+    call: mypkg.bench:match_ten_lines          # run isolated in a subprocess
+    kwargs: {k: 5}
+slos:
+  - {probe: match, metric: wall_s, stat: p95, max: 2.0}
+```
+
+Each repeat of each probe is a subprocess, timed from outside (`wall_s`) and
+watched for memory (`peak_rss_mb`): when it passes `mem_limit_mb` it is killed
+and the line says `killed-memory`, so a heavy probe is the first thing to die,
+never the machine. If the probe prints a JSON object as its last line of output,
+its numeric entries become metrics too (`{"hits": 40, "lookups": 50}`, or
+`{"hit_rate": {"value": 0.8, "n": 50}}`), which is how a probe reports what only
+it can see: cache hits, matches found, rows read.
+
+A `call` probe runs `module:function` through `python -m lag call` in a fresh
+interpreter; the function’s own duration is reported as `call_s` (without the
+import), and a mapping it returns is reported like printed JSON.
+
+```pycon
+>>> import sys
+>>> spec = {'system': 'demo', 'defaults': {'repeats': 3, 'warmup': 0},
+...         'probes': [{'id': 'hello', 'cmd': [sys.executable, '-c',
+...                     'import json; print(json.dumps({"rows": 7}))']}]}
+>>> lines = run_spec(spec, log=[])
+>>> sorted({l['metric'] for l in lines})
+['peak_rss_mb', 'rows', 'wall_s']
+>>> [l['value'] for l in lines if l['metric'] == 'rows']
+[7, 7, 7]
+```
+
+The runner is one keyword argument (`runner=`): the default is
+[`subprocess_runner()`](#lag.probe.subprocess_runner); another one (hyperfine, pyperf, a remote host) only has
+to take a command and the limits and return the same small result mapping.
+
+### Module Attributes
+
+| [`MAX_WORKERS`](#lag.probe.MAX_WORKERS)   | The most probes run at once.                                                         |
+|----------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| [`RESERVED`](#lag.probe.RESERVED)      | Metric names the runner writes itself; a probe reporting one of these gets a prefix. |
+
+### Functions
+
+| [`load_spec`](#lag.probe.load_spec)(spec)                                    | A spec as a dict, from a mapping, a `.json` file or a `.yaml` file.                |
+|-----------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
+| [`new_run_id`](#lag.probe.new_run_id)()                                       | A run id that sorts by time: `20261214T101500Z-1a2b3c`.                            |
+| [`render_markdown`](#lag.probe.render_markdown)(rep)                               | A report as a Markdown table (one row per probe and metric), then the SLOs.        |
+| [`report`](#lag.probe.report)(lines, \*[, run, baseline, slos])           | Summarise one run (the latest by default) and compare it with a baseline run.      |
+| [`run_probe`](#lag.probe.run_probe)(probe, spec, \*, run[, version, runner]) | All repeats of one probe, as measurement lines (warm-up repeats included, marked). |
+| [`run_spec`](#lag.probe.run_spec)(spec, \*[, log, probes, workers, runner]) | Run a spec's probes, append their lines to `log`, and return them.                 |
+| [`subprocess_runner`](#lag.probe.subprocess_runner)(cmd, \*[, timeout_s, ...])       | Run one command, timed from outside, killed past its time or memory limit.         |
+
+### lag.probe.MAX_WORKERS *= 2*
+
+The most probes run at once. Heavy measurement must not starve the machine.
+
+### lag.probe.RESERVED *= frozenset({'peak_rss_mb', 'wall_s'})*
+
+Metric names the runner writes itself; a probe reporting one of these gets a prefix.
+
+### lag.probe.load_spec(spec)
+
+A spec as a dict, from a mapping, a `.json` file or a `.yaml` file.
+
+* **Return type:**
+  [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
+
+### lag.probe.new_run_id()
+
+A run id that sorts by time: `20261214T101500Z-1a2b3c`.
+
+* **Return type:**
+  [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
+
+### lag.probe.render_markdown(rep)
+
+A report as a Markdown table (one row per probe and metric), then the SLOs.
+
+* **Return type:**
+  [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
+
+### lag.probe.report(lines, , run=None, baseline=None, slos=())
+
+Summarise one run (the latest by default) and compare it with a baseline run.
+
+The baseline defaults to the run before. Warm-up repeats and failed
+measurements are left out of every figure and counted under `failed`.
+
+* **Return type:**
+  [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
+
+### lag.probe.run_probe(probe, spec, \*, run, version=None, runner=<function subprocess_runner>)
+
+All repeats of one probe, as measurement lines (warm-up repeats included, marked).
+
+* **Return type:**
+  [`list`](https://docs.python.org/3/builtins/stdtypes.html#list)[[`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]]
+
+### lag.probe.run_spec(spec, \*, log=None, probes=None, workers=1, runner=<function subprocess_runner>)
+
+Run a spec’s probes, append their lines to `log`, and return them.
+
+`log` is anything with `extend` (a list, a [`JsonlLog`](lag.record.html.md#lag.record.JsonlLog));
+by default the system’s log under the data root. `workers` runs that many
+probes at once, at most [`MAX_WORKERS`](#lag.probe.MAX_WORKERS).
+
+* **Return type:**
+  [`list`](https://docs.python.org/3/builtins/stdtypes.html#list)[[`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]]
+
+### lag.probe.subprocess_runner(cmd, , timeout_s=None, mem_limit_mb=None, cwd=None, env=None)
+
+Run one command, timed from outside, killed past its time or memory limit.
+
+The wall time is stamped the moment the process is reaped (a blocking wait), so
+it carries no polling delay. A watchdog thread enforces the limits: it kills the
+whole process group past `timeout_s`, or when the resident memory of the
+process (sampled with `ps`) passes `mem_limit_mb`; a process that exits on
+its own with a peak above the limit is also marked `killed-memory`. The limit
+is on resident memory, on every platform. On Linux the peak read at exit is an
+upper bound (it may include the launcher’s own resident size). On Windows only
+the timeout is enforced and no memory figure is taken.
+
+* **Return type:**
+  [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]

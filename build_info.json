@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "built_at": "2026-12-14T15:29:29Z",
+  "package": {
+    "name": "lag",
+    "version": "0.0.4",
+    "display_name": "lag",
+    "source": "pyproject.toml"
+  },
+  "git": {
+    "available": true,
+    "commit": "884bb3befc68f0240f50413d8eca4e6e59370194",
+    "short_commit": "884bb3b",
+    "branch": "master",
+    "tags": [],
+    "dirty": false,
+    "remote_url": "https://github.com/thorwhalen/lag",
+    "commit_url": "https://github.com/thorwhalen/lag/commit/884bb3befc68f0240f50413d8eca4e6e59370194",
+    "error": null
+  },
+  "ci": {
+    "provider": "github",
+    "repository": "thorwhalen/lag",
+    "sha": "884bb3befc68f0240f50413d8eca4e6e59370194",
+    "sha_in_history": true,
+    "ref": "refs/heads/master",
+    "ref_name": "master",
+    "run_id": "49321970267",
+    "run_url": "https://github.com/thorwhalen/lag/actions/runs/49321970267",
+    "server_url": "https://github.com"
+  },
+  "tools": {
+    "epythet": "0.2.26",
+    "sphinx": "9.1.1",
+    "docutils": "0.22.4",
+    "python": "3.12.16"
+  },
+  "config": {
+    "theme": "auto",
+    "html_theme": "pydata_sphinx_theme",
+    "accent": "#90314e",
+    "mode": "auto",
+    "api_generator": "autosummary",
+    "ignore": [
+      "tests/",
+      "scrap/",
+      "examples/"
+    ],
+    "agent_outputs": true,
+    "aggregates": [
+      "md"
+    ],
+    "ai_artifacts": true,
+    "provenance": true,
+    "docs_dir": "docsrc"
+  },
+  "site": {
+    "modules_documented": 4,
+    "objects_documented": 33
+  },
+  "pypi": {
+    "checked": true,
+    "latest": "0.0.5",
+    "relation": "behind",
+    "error": null
+  },
+  "reproduce": "git clone https://github.com/thorwhalen/lag && cd lag\ngit checkout 884bb3befc68f0240f50413d8eca4e6e59370194\npip install \"epythet==0.2.26\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
+  "warnings": [],
+  "alignment": {
+    "aligned": false,
+    "notes": [
+      "The documented version (0.0.4) is behind the latest release on PyPI (0.0.5): `pip install lag` gives newer code than these docs describe."
+    ]
+  }
+}

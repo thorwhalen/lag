@@ -1,0 +1,28 @@
+lag.record
+==========
+
+.. automodule:: lag.record
+
+   
+   .. rubric:: Module Attributes
+
+   .. autosummary::
+   
+      STATUSES
+      DFLT_DATA_ROOT
+   
+   .. rubric:: Functions
+
+   .. autosummary::
+   
+      default_log
+      measurement_line
+      now_iso
+      runs
+   
+   .. rubric:: Classes
+
+   .. autosummary::
+   
+      JsonlLog
+   

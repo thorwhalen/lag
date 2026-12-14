@@ -1,0 +1,23 @@
+lag.compare
+===========
+
+.. automodule:: lag.compare
+
+   
+   .. rubric:: Module Attributes
+
+   .. autosummary::
+   
+      DFLT_MIN_N
+   
+   .. rubric:: Functions
+
+   .. autosummary::
+   
+      bootstrap_ci
+      check_slo
+      compare
+      mann_whitney
+      p95
+      summarize
+   

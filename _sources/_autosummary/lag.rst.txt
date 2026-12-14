@@ -1,0 +1,31 @@
+﻿lag
+===
+
+.. automodule:: lag
+
+   
+   .. rubric:: Functions
+
+   .. autosummary::
+   
+      time_arg_combinations
+      time_multiple_calls
+   
+   .. rubric:: Classes
+
+   .. autosummary::
+   
+      CumulativeTimings
+      TimedContext
+      TimerAndCallback
+      TimerAndFeedback
+   
+.. rubric:: Modules
+
+.. autosummary::
+   :toctree:
+   :recursive:
+
+   compare
+   probe
+   record

@@ -1,0 +1,22 @@
+# lag
+
+> Performance gauging tools
+
+
+## Pages
+
+- [lag](index.html.md): Performance gauging tools.
+- [API reference](api.html.md): | &#96;lag&#96;   | Performance gauging tools.   |
+- [lag](_autosummary/lag.html.md): Performance gauging tools.
+- [lag.compare](_autosummary/lag.compare.html.md): Summaries, before/after comparisons and SLO checks over measurement values.
+- [lag.probe](_autosummary/lag.probe.html.md): Run measurement probes from a spec, and report on what they measured.
+- [lag.record](_autosummary/lag.record.html.md): Measurement lines: one JSON object per observation, appended to a log.
+- [About this build](about-this-build.html.md): This documentation was built on &#42;&#42;2026-12-14 15:29 UTC&#42;&#42; from commit &lt;a href="https://github.com/tho...
+
+## Optional
+
+- [lag.md](lag.md): Complete documentation in a single file.
+
+## Build
+
+- [build_info.json](build_info.json): build provenance (commit, version, tool versions, whether the docs match the package)
