@@ -104,7 +104,9 @@ def _probe_settings(probe: Mapping[str, Any], spec: Mapping[str, Any]) -> dict:
     if "id" not in settings:
         raise ValueError(f"every probe needs an 'id': {dict(probe)}")
     if ("cmd" in settings) == ("call" in settings):
-        raise ValueError(f"probe {settings['id']!r} needs exactly one of 'cmd' or 'call'")
+        raise ValueError(
+            f"probe {settings['id']!r} needs exactly one of 'cmd' or 'call'"
+        )
     return settings
 
 
@@ -253,7 +255,9 @@ def _reported_metrics(stdout: str) -> dict[str, dict[str, Any]]:
             if not math.isfinite(number):
                 continue
             name = f"reported_{key}" if key in RESERVED else key
-            metrics[name] = {k: fields[k] for k in ("value", "n", "unit") if k in fields}
+            metrics[name] = {
+                k: fields[k] for k in ("value", "n", "unit") if k in fields
+            }
         return metrics
     return {}
 
@@ -275,9 +279,16 @@ def _version(spec: Mapping[str, Any]) -> str | None:
         return None
     cmd = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
     try:
-        return subprocess.run(
-            cmd, capture_output=True, text=True, timeout=30, cwd=spec.get("cwd") or spec.get("_dir")
-        ).stdout.strip() or None
+        return (
+            subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=spec.get("cwd") or spec.get("_dir"),
+            ).stdout.strip()
+            or None
+        )
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -318,22 +329,38 @@ def run_probe(
             context["stderr_tail"] = result.get("stderr", "")[-400:]
         lines.append(
             measurement_line(
-                system, settings["id"], "wall_s", result["wall_s"], unit="s",
-                status=result["status"], context=context, **common,
+                system,
+                settings["id"],
+                "wall_s",
+                result["wall_s"],
+                unit="s",
+                status=result["status"],
+                context=context,
+                **common,
             )
         )
         lines.append(
             measurement_line(
-                system, settings["id"], "peak_rss_mb", result.get("peak_rss_mb"),
-                unit="MB", status=result["status"], **common,
+                system,
+                settings["id"],
+                "peak_rss_mb",
+                result.get("peak_rss_mb"),
+                unit="MB",
+                status=result["status"],
+                **common,
             )
         )
         if ok:
             for metric, fields in _reported_metrics(result.get("stdout", "")).items():
                 lines.append(
                     measurement_line(
-                        system, settings["id"], metric, fields["value"],
-                        unit=fields.get("unit", ""), n=fields.get("n"), **common,
+                        system,
+                        settings["id"],
+                        metric,
+                        fields["value"],
+                        unit=fields.get("unit", ""),
+                        n=fields.get("n"),
+                        **common,
                     )
                 )
         if result["status"] in {"timeout", "killed-memory"}:
@@ -357,12 +384,20 @@ def run_spec(
     """
     spec = load_spec(spec)
     if log is None:
-        log = JsonlLog(spec["log"]) if spec.get("log") else default_log(spec.get("system", "unnamed"))
+        log = (
+            JsonlLog(spec["log"])
+            if spec.get("log")
+            else default_log(spec.get("system", "unnamed"))
+        )
     wanted = set(probes) if probes else None
-    selected = [p for p in spec.get("probes", []) if wanted is None or p.get("id") in wanted]
+    selected = [
+        p for p in spec.get("probes", []) if wanted is None or p.get("id") in wanted
+    ]
     if wanted and len(selected) != len(wanted):
         known = [p.get("id") for p in spec.get("probes", [])]
-        raise KeyError(f"unknown probe(s) {sorted(wanted - set(known))}; known: {known}")
+        raise KeyError(
+            f"unknown probe(s) {sorted(wanted - set(known))}; known: {known}"
+        )
     for probe in selected:
         _probe_settings(probe, spec)  # refuse a bad probe before anything runs
     run, version = new_run_id(), _version(spec)
@@ -372,7 +407,9 @@ def run_spec(
     def one(probe):
         batch = run_probe(probe, spec, run=run, version=version, runner=runner)
         for line in batch:
-            line.setdefault("context", {}).update(host_os=platform.system(), workers=workers)
+            line.setdefault("context", {}).update(
+                host_os=platform.system(), workers=workers
+            )
         return batch
 
     def keep(batch):
@@ -396,8 +433,12 @@ def _values(lines, run, probe, metric):
     return [
         l["value"]
         for l in lines
-        if l.get("run") == run and l.get("probe") == probe and l.get("metric") == metric
-        and l.get("status") == "ok" and l.get("warm") is not False and l.get("value") is not None
+        if l.get("run") == run
+        and l.get("probe") == probe
+        and l.get("metric") == metric
+        and l.get("status") == "ok"
+        and l.get("warm") is not False
+        and l.get("value") is not None
     ]
 
 
@@ -425,30 +466,55 @@ def report(
     rows = []
     for probe, metric in keys:
         values = _values(lines, run, probe, metric)
-        units = {l.get("unit", "") for l in current if l["probe"] == probe and l["metric"] == metric}
+        units = {
+            l.get("unit", "")
+            for l in current
+            if l["probe"] == probe and l["metric"] == metric
+        }
         failed = sum(
-            1 for l in current
+            1
+            for l in current
             if l["probe"] == probe and l["metric"] == metric and l.get("status") != "ok"
         )
-        row = {"probe": probe, "metric": metric, "unit": units.pop() if units else "",
-               **summarize(values), "failed": failed}
+        row = {
+            "probe": probe,
+            "metric": metric,
+            "unit": units.pop() if units else "",
+            **summarize(values),
+            "failed": failed,
+        }
         if baseline:
-            row["vs_baseline"] = compare(_values(lines, baseline, probe, metric), values)
+            row["vs_baseline"] = compare(
+                _values(lines, baseline, probe, metric), values
+            )
         rows.append(row)
     checks = []
     for slo in slos:
         metric = slo.get("metric", "wall_s")
         values = _values(lines, run, slo["probe"], metric)
         check = {**dict(slo), **check_slo(values, slo)}
-        failed = sum(1 for l in current if l["probe"] == slo["probe"] and l["metric"] == metric
-                     and l.get("status") != "ok")
+        failed = sum(
+            1
+            for l in current
+            if l["probe"] == slo["probe"]
+            and l["metric"] == metric
+            and l.get("status") != "ok"
+        )
         if failed:
-            check.update(failed=failed, met=False)  # a failed repeat is a missed objective
+            check.update(
+                failed=failed, met=False
+            )  # a failed repeat is a missed objective
         checks.append(check)
     system = current[0].get("system") if current else None
     version = next((l.get("version") for l in current if l.get("version")), None)
-    return {"system": system, "run": run, "version": version, "baseline": baseline,
-            "rows": rows, "slos": checks}
+    return {
+        "system": system,
+        "run": run,
+        "version": version,
+        "baseline": baseline,
+        "rows": rows,
+        "slos": checks,
+    }
 
 
 def _fmt(value, digits=3):
@@ -468,9 +534,12 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
         head += f" at `{rep['version']}`"
     if rep.get("baseline"):
         head += f", compared with `{rep['baseline']}`"
-    out = [head + ".", "",
-           "| probe | metric | n | median | p95 | IQR | failed | vs baseline |",
-           "|---|---|---|---|---|---|---|---|"]
+    out = [
+        head + ".",
+        "",
+        "| probe | metric | n | median | p95 | IQR | failed | vs baseline |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
     for row in rep["rows"]:
         vs = row.get("vs_baseline") or {}
         if vs.get("verdict") in {"lower", "higher"}:
@@ -484,7 +553,11 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
             f"{row['failed']} | {vs_text} |"
         )
     if rep.get("slos"):
-        out += ["", "| SLO | stat | bound | observed | n | met |", "|---|---|---|---|---|---|"]
+        out += [
+            "",
+            "| SLO | stat | bound | observed | n | met |",
+            "|---|---|---|---|---|---|",
+        ]
         for s in rep["slos"]:
             bound = f"≤ {s['max']}" if "max" in s else f"≥ {s.get('min')}"
             met = {True: "yes", False: "NO", None: "unknown"}[s["met"]]

@@ -176,6 +176,7 @@ A probe that prints a JSON object as its last line reports its own metrics (`{"h
 
 ```python
 from lag.probe import run_spec, report, render_markdown
-lines = run_spec('demo.yaml', log=[])          # any object with .extend is a log
+
+lines = run_spec("demo.yaml", log=[])  # any object with .extend is a log
 print(render_markdown(report(lines)))
 ```

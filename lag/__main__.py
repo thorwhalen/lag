@@ -49,17 +49,23 @@ def _log_for(spec, explicit):
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point of ``python -m lag``."""
-    parser = argparse.ArgumentParser(prog="python -m lag", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m lag", description=__doc__.split("\n")[0]
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_run = sub.add_parser("run", help="run a spec's probes and append measurement lines")
+    p_run = sub.add_parser(
+        "run", help="run a spec's probes and append measurement lines"
+    )
     p_run.add_argument("spec")
     p_run.add_argument("--probe", action="append", help="only this probe (repeatable)")
     p_run.add_argument("--log", help="the measurement log (JSONL) to append to")
     p_run.add_argument("--workers", type=int, default=1, help="probes at once (max 2)")
     p_run.add_argument("--json", action="store_true", help="print the report as JSON")
 
-    p_rep = sub.add_parser("report", help="summarise a run and compare it with a baseline")
+    p_rep = sub.add_parser(
+        "report", help="summarise a run and compare it with a baseline"
+    )
     p_rep.add_argument("log")
     p_rep.add_argument("--run")
     p_rep.add_argument("--baseline")
@@ -79,11 +85,15 @@ def main(argv: list[str] | None = None) -> int:
         lines = run_spec(spec, log=log, probes=args.probe, workers=args.workers)
         if not lines:
             raise SystemExit("no probe ran: check the spec's probes and --probe")
-        rep = report(list(log), run=lines[0]["run"] if lines else None, slos=spec.get("slos", ()))
+        rep = report(
+            list(log), run=lines[0]["run"] if lines else None, slos=spec.get("slos", ())
+        )
         print(f"{len(lines)} lines appended to {log}", file=sys.stderr)
     else:
         slos = load_spec(args.spec).get("slos", ()) if args.spec else ()
-        rep = report(list(JsonlLog(args.log)), run=args.run, baseline=args.baseline, slos=slos)
+        rep = report(
+            list(JsonlLog(args.log)), run=args.run, baseline=args.baseline, slos=slos
+        )
     print(json.dumps(rep, indent=2, default=str) if args.json else render_markdown(rep))
     return 0
 

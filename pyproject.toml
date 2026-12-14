@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lag"
-version = "0.0.4"
+version = "0.0.5"
 description = "Performance gauging tools"
 readme = "README.md"
 requires-python = ">=3.10"
