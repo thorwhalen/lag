@@ -4,6 +4,8 @@ import json
 import os
 import sys
 
+import pytest
+
 from lag.compare import compare, check_slo, mann_whitney
 from lag.probe import render_markdown, report, run_spec, subprocess_runner
 from lag.record import JsonlLog
@@ -40,6 +42,7 @@ def test_timeout_stops_the_probe(tmp_path):
     assert walls[0]["value"] < 2
 
 
+@pytest.mark.skipif(not hasattr(os, "wait4"), reason="memory is sampled on POSIX only")
 def test_memory_limit_kills_first():
     code = "import time; x = bytearray(300 * 1024 * 1024); time.sleep(3)"
     result = subprocess_runner([sys.executable, "-c", code], mem_limit_mb=100, timeout_s=10)

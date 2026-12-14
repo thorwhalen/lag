@@ -68,6 +68,8 @@ DFLT_PROBE = {"repeats": 5, "warmup": 1, "timeout_s": 600.0, "mem_limit_mb": Non
 #: The most probes run at once. Heavy measurement must not starve the machine.
 MAX_WORKERS = 2
 _WATCH_S = 0.1
+#: Process groups, wait4 and ps: macOS and Linux. Elsewhere only the timeout is enforced.
+_POSIX = hasattr(os, "wait4") and hasattr(os, "killpg")
 
 Runner = Callable[..., Mapping[str, Any]]
 
@@ -153,7 +155,8 @@ def subprocess_runner(
     process (sampled with ``ps``) passes ``mem_limit_mb``; a process that exits on
     its own with a peak above the limit is also marked ``killed-memory``. The limit
     is on resident memory, on every platform. On Linux the peak read at exit is an
-    upper bound (it may include the launcher's own resident size).
+    upper bound (it may include the launcher's own resident size). On Windows only
+    the timeout is enforced and no memory figure is taken.
     """
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         start = time.perf_counter()
@@ -163,7 +166,7 @@ def subprocess_runner(
             stderr=err,
             cwd=cwd,
             env={**os.environ, **(env or {})},
-            start_new_session=True,
+            start_new_session=_POSIX,
         )
         done = threading.Event()
         reason: dict[str, Any] = {"status": "ok", "peak": 0.0}
@@ -171,8 +174,11 @@ def subprocess_runner(
         def _kill(status):
             reason["status"] = status
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
+                if _POSIX:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:  # pragma: no cover - Windows
+                    proc.kill()
+            except (ProcessLookupError, PermissionError, OSError):
                 pass
 
         def _watch():
@@ -191,9 +197,13 @@ def subprocess_runner(
         watcher.start()
         rusage = None
         try:
-            _, wait_status, rusage = os.wait4(proc.pid, 0)
-            wall = time.perf_counter() - start
-            proc.returncode = os.waitstatus_to_exitcode(wait_status)
+            if _POSIX:
+                _, wait_status, rusage = os.wait4(proc.pid, 0)
+                wall = time.perf_counter() - start
+                proc.returncode = os.waitstatus_to_exitcode(wait_status)
+            else:  # pragma: no cover - Windows: no rusage, memory not sampled
+                proc.wait()
+                wall = time.perf_counter() - start
         except BaseException:
             _kill("error")
             raise
