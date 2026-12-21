@@ -135,5 +135,27 @@ def test_report_shows_the_metrics_own_denominator():
     assert by_metric["mean_score"]["n"] == 1 and by_metric["mean_score"]["denominator"] == 2
     assert "denominator" not in by_metric["wall_s"]
     text = render_markdown(rep)
-    assert "| n | of |" in text and "| p | mean_score | 1 | 2 |" in text
-    assert "| of |" not in render_markdown(report(log[1:]))  # no column when none reports one
+    assert "| n | denominator |" in text and "| p | mean_score | 1 | 2 |" in text
+    assert "denominator" not in render_markdown(report(log[1:]))  # no column when none reports one
+
+
+def _line(run, n, value=0.5):
+    return {"run": run, "system": "s", "probe": "p", "metric": "rate", "value": value,
+            "n": n, "status": "ok", "warm": True}
+
+
+def test_denominator_shows_disagreement_and_baseline_change():
+    rep = report([_line("r1", 99), _line("r2", 40), _line("r2", 50)])
+    row = rep["rows"][0]
+    assert row["denominator"] == "40-50" and row["vs_baseline"]["denominator_before"] == 99
+    assert "baseline denominator 99" in render_markdown(rep)
+    same = report([_line("r1", 50), _line("r2", 50)])["rows"][0]
+    assert same["denominator"] == 50 and "denominator_before" not in same["vs_baseline"]
+
+
+def test_reported_denominator_must_be_a_whole_number():
+    from lag.probe import _reported_metrics
+
+    out = _reported_metrics(json.dumps({"a": {"value": 1.0, "n": "x|y"}, "b": {"value": 1.0, "n": True},
+                                        "c": {"value": 1.0, "n": 0}, "d": {"value": 1.0, "n": -1}}))
+    assert "n" not in out["a"] and "n" not in out["b"] and "n" not in out["d"] and out["c"]["n"] == 0
