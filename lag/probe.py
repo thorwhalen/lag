@@ -258,6 +258,11 @@ def _reported_metrics(stdout: str) -> dict[str, dict[str, Any]]:
             metrics[name] = {
                 k: fields[k] for k in ("value", "n", "unit") if k in fields
             }
+            count = metrics[name].get("n")
+            if "n" in metrics[name] and (
+                isinstance(count, bool) or not isinstance(count, int) or count < 0
+            ):
+                del metrics[name]["n"]  # a denominator is a whole number, 0 or more
         return metrics
     return {}
 
@@ -429,9 +434,10 @@ def run_spec(
 # ------------------------------------------------------------------------ report
 
 
-def _values(lines, run, probe, metric):
+def _usable(lines, run, probe, metric):
+    """The measurement lines a figure is made from: ok, not warm-up, with a value."""
     return [
-        l["value"]
+        l
         for l in lines
         if l.get("run") == run
         and l.get("probe") == probe
@@ -440,6 +446,20 @@ def _values(lines, run, probe, metric):
         and l.get("warm") is not False
         and l.get("value") is not None
     ]
+
+
+def _values(lines, run, probe, metric):
+    return [l["value"] for l in _usable(lines, run, probe, metric)]
+
+
+def _denominator(lines, run, probe, metric):
+    """What the metric's usable lines report their value is over: ``50``, or ``"40-50"`` when
+    the repeats disagree (so a changed denominator is never hidden); None when none gives one."""
+    ns = [l["n"] for l in _usable(lines, run, probe, metric) if l.get("n") is not None]
+    if not ns:
+        return None
+    low, high = min(ns), max(ns)
+    return low if low == high else f"{low}-{high}"
 
 
 def report(
@@ -453,6 +473,10 @@ def report(
 
     The baseline defaults to the run before. Warm-up repeats and failed
     measurements are left out of every figure and counted under ``failed``.
+    A metric whose lines carry ``n`` (the denominator of a rate or a mean) shows the
+    denominator as ``denominator`` (``"40-50"`` when repeats disagree; the baseline's is
+    in ``vs_baseline`` when it differs), apart from ``n``, the number of measurement lines.
+    ``compare`` still weighs every line equally: it does not use the denominator.
     """
     lines = list(lines)
     order = runs(lines)
@@ -483,10 +507,16 @@ def report(
             **summarize(values),
             "failed": failed,
         }
+        denominator = _denominator(lines, run, probe, metric)
+        if denominator is not None:
+            row["denominator"] = denominator
         if baseline:
             row["vs_baseline"] = compare(
                 _values(lines, baseline, probe, metric), values
             )
+            before = _denominator(lines, baseline, probe, metric)
+            if before is not None and before != denominator:
+                row["vs_baseline"]["denominator_before"] = before  # not like for like
         rows.append(row)
     checks = []
     for slo in slos:
@@ -534,11 +564,14 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
         head += f" at `{rep['version']}`"
     if rep.get("baseline"):
         head += f", compared with `{rep['baseline']}`"
+    has_denominator = any("denominator" in row for row in rep["rows"])
     out = [
         head + ".",
         "",
-        "| probe | metric | n | median | p95 | IQR | failed | vs baseline |",
-        "|---|---|---|---|---|---|---|---|",
+        "| probe | metric | n |"
+        + (" denominator |" if has_denominator else "")
+        + " median | p95 | IQR | failed | vs baseline |",
+        "|---|---|---|" + ("---|" if has_denominator else "") + "---|---|---|---|---|",
     ]
     for row in rep["rows"]:
         vs = row.get("vs_baseline") or {}
@@ -546,10 +579,13 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
             vs_text = f"{vs['verdict']} ({_fmt(vs['before'])} → {_fmt(vs['after'])})"
         else:
             vs_text = vs.get("verdict", "-")
+        if "denominator_before" in vs:
+            vs_text += f" (baseline denominator {vs['denominator_before']})"
         unit = f" {row['unit']}" if row.get("unit") else ""
         out.append(
             f"| {row['probe']} | {row['metric']}{unit} | {row.get('n', 0)} | "
-            f"{_fmt(row.get('median'))} | {_fmt(row.get('p95'))} | {_fmt(row.get('iqr'))} | "
+            + (f"{_fmt(row.get('denominator'))} | " if has_denominator else "")
+            + f"{_fmt(row.get('median'))} | {_fmt(row.get('p95'))} | {_fmt(row.get('iqr'))} | "
             f"{row['failed']} | {vs_text} |"
         )
     if rep.get("slos"):
