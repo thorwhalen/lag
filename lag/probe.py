@@ -442,6 +442,22 @@ def _values(lines, run, probe, metric):
     ]
 
 
+def _denominator(lines, run, probe, metric):
+    """The ``n`` the metric's latest usable line reports (what its value is over), or None."""
+    ns = [
+        l["n"]
+        for l in lines
+        if l.get("run") == run
+        and l.get("probe") == probe
+        and l.get("metric") == metric
+        and l.get("status") == "ok"
+        and l.get("warm") is not False
+        and l.get("value") is not None
+        and l.get("n") is not None
+    ]
+    return ns[-1] if ns else None
+
+
 def report(
     lines: Iterable[Mapping[str, Any]],
     *,
@@ -453,6 +469,9 @@ def report(
 
     The baseline defaults to the run before. Warm-up repeats and failed
     measurements are left out of every figure and counted under ``failed``.
+    A metric whose lines carry ``n`` (the denominator of a rate or a mean) shows the
+    latest one as ``denominator``, apart from ``n``, the number of measurement lines.
+    ``compare`` still weighs every line equally: it does not use the denominator.
     """
     lines = list(lines)
     order = runs(lines)
@@ -483,6 +502,9 @@ def report(
             **summarize(values),
             "failed": failed,
         }
+        denominator = _denominator(lines, run, probe, metric)
+        if denominator is not None:
+            row["denominator"] = denominator
         if baseline:
             row["vs_baseline"] = compare(
                 _values(lines, baseline, probe, metric), values
@@ -534,11 +556,14 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
         head += f" at `{rep['version']}`"
     if rep.get("baseline"):
         head += f", compared with `{rep['baseline']}`"
+    has_denominator = any("denominator" in row for row in rep["rows"])
     out = [
         head + ".",
         "",
-        "| probe | metric | n | median | p95 | IQR | failed | vs baseline |",
-        "|---|---|---|---|---|---|---|---|",
+        "| probe | metric | n |"
+        + (" of |" if has_denominator else "")
+        + " median | p95 | IQR | failed | vs baseline |",
+        "|---|---|---|" + ("---|" if has_denominator else "") + "---|---|---|---|---|",
     ]
     for row in rep["rows"]:
         vs = row.get("vs_baseline") or {}
@@ -549,7 +574,8 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
         unit = f" {row['unit']}" if row.get("unit") else ""
         out.append(
             f"| {row['probe']} | {row['metric']}{unit} | {row.get('n', 0)} | "
-            f"{_fmt(row.get('median'))} | {_fmt(row.get('p95'))} | {_fmt(row.get('iqr'))} | "
+            + (f"{_fmt(row.get('denominator'))} | " if has_denominator else "")
+            + f"{_fmt(row.get('median'))} | {_fmt(row.get('p95'))} | {_fmt(row.get('iqr'))} | "
             f"{row['failed']} | {vs_text} |"
         )
     if rep.get("slos"):

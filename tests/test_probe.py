@@ -121,3 +121,19 @@ def test_cli_run_and_report(tmp_path, capsys):
     assert main(["report", str(tmp_path / "m.jsonl"), "--json"]) == 0
     out = capsys.readouterr().out
     assert '"system": "t"' in out
+
+
+def test_report_shows_the_metrics_own_denominator():
+    log = [
+        {"run": "r1", "system": "s", "probe": "p", "metric": "mean_score", "value": 0.0,
+         "n": 2, "status": "ok", "warm": True},
+        {"run": "r1", "system": "s", "probe": "p", "metric": "wall_s", "value": 1.0,
+         "status": "ok", "warm": True},
+    ]
+    rep = report(log)
+    by_metric = {r["metric"]: r for r in rep["rows"]}
+    assert by_metric["mean_score"]["n"] == 1 and by_metric["mean_score"]["denominator"] == 2
+    assert "denominator" not in by_metric["wall_s"]
+    text = render_markdown(rep)
+    assert "| n | of |" in text and "| p | mean_score | 1 | 2 |" in text
+    assert "| of |" not in render_markdown(report(log[1:]))  # no column when none reports one
