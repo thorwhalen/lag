@@ -92,12 +92,16 @@ A report as a Markdown table (one row per probe and metric), then the SLOs.
 * **Return type:**
   [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
 
-### lag.probe.report(lines, , run=None, baseline=None, slos=())
+### lag.probe.report(lines, `*`, run=None, baseline=None, slos=())
 
 Summarise one run (the latest by default) and compare it with a baseline run.
 
 The baseline defaults to the run before. Warm-up repeats and failed
 measurements are left out of every figure and counted under `failed`.
+A metric whose lines carry `n` (the denominator of a rate or a mean) shows the
+denominator as `denominator` (`"40-50"` when repeats disagree; the baseline’s is
+in `vs_baseline` when it differs), apart from `n`, the number of measurement lines.
+`compare` still weighs every line equally: it does not use the denominator.
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
@@ -120,7 +124,7 @@ probes at once, at most [`MAX_WORKERS`](#lag.probe.MAX_WORKERS).
 * **Return type:**
   [`list`](https://docs.python.org/3/builtins/stdtypes.html#list)[[`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]]
 
-### lag.probe.subprocess_runner(cmd, , timeout_s=None, mem_limit_mb=None, cwd=None, env=None)
+### lag.probe.subprocess_runner(cmd, `*`, timeout_s=None, mem_limit_mb=None, cwd=None, env=None)
 
 Run one command, timed from outside, killed past its time or memory limit.
 

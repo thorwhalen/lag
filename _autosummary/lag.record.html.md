@@ -95,7 +95,7 @@ The log a system’s lines go to when no path is given.
 * **Return type:**
   [`JsonlLog`](#lag.record.JsonlLog)
 
-### lag.record.measurement_line(system, probe, metric, value, , unit='', run='', repeat=None, warm=None, version=None, status='ok', n=None, when=None, context=None)
+### lag.record.measurement_line(system, probe, metric, value, `*`, unit='', run='', repeat=None, warm=None, version=None, status='ok', n=None, when=None, context=None)
 
 Make one measurement line, refusing a status outside [`STATUSES`](#lag.record.STATUSES).
 

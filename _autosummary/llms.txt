@@ -2,7 +2,6 @@
 
 > Performance gauging tools
 
-
 ## Pages in this subsection
 
 - [lag](lag.html.md): Performance gauging tools.

@@ -44,7 +44,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=8c5712d9"></script>
+    <script src="_static/documentation_options.js?v=282f96c0"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -57,7 +57,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.4" />
+  <meta name="docsearch:version" content="0.0.5" />
   
     
     <script src="_static/searchtools.js"></script>
@@ -475,7 +475,8 @@ python<span class="w"> </span>-m<span class="w"> </span>lag<span class="w"> </sp
 </div>
 <p>A probe that prints a JSON object as its last line reports its own metrics (<code class="docutils literal notranslate"><span class="pre">{&quot;hits&quot;:</span> <span class="pre">40,</span> <span class="pre">&quot;lookups&quot;:</span> <span class="pre">50}</span></code>, or <code class="docutils literal notranslate"><span class="pre">{&quot;hit_rate&quot;:</span> <span class="pre">{&quot;value&quot;:</span> <span class="pre">0.8,</span> <span class="pre">&quot;n&quot;:</span> <span class="pre">50}}</span></code> with its denominator). The report gives, per probe and metric, n, median, p95 and IQR, and compares the run with the previous one: <code class="docutils literal notranslate"><span class="pre">lower</span></code> or <code class="docutils literal notranslate"><span class="pre">higher</span></code> only when a bootstrap interval of the difference excludes zero, <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">detectable</span> <span class="pre">change</span></code> otherwise, and <code class="docutils literal notranslate"><span class="pre">insufficient</span> <span class="pre">data</span></code> below three values. From Python:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">lag.probe</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_spec</span><span class="p">,</span> <span class="n">report</span><span class="p">,</span> <span class="n">render_markdown</span>
-<span class="n">lines</span> <span class="o">=</span> <span class="n">run_spec</span><span class="p">(</span><span class="s1">'demo.yaml'</span><span class="p">,</span> <span class="n">log</span><span class="o">=</span><span class="p">[])</span>          <span class="c1"># any object with .extend is a log</span>
+
+<span class="n">lines</span> <span class="o">=</span> <span class="n">run_spec</span><span class="p">(</span><span class="s2">"demo.yaml"</span><span class="p">,</span> <span class="n">log</span><span class="o">=</span><span class="p">[])</span>  <span class="c1"># any object with .extend is a log</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">render_markdown</span><span class="p">(</span><span class="n">report</span><span class="p">(</span><span class="n">lines</span><span class="p">)))</span>
 </pre></div>
 </div>
@@ -484,7 +485,7 @@ python<span class="w"> </span>-m<span class="w"> </span>lag<span class="w"> </sp
 </div>
 </section>
 
-<p class="epythet-provenance" style="font-size:.8em;opacity:.65;margin-top:2.5em;text-align:right">built 2026-12-14 15:29 UTC from <a href="https://github.com/thorwhalen/lag/commit/884bb3befc68f0240f50413d8eca4e6e59370194">884bb3b</a> (master) · lag 0.0.4 · <a href="about-this-build.html">about this build</a></p>
+<p class="epythet-provenance" style="font-size:.8em;opacity:.65;margin-top:2.5em;text-align:right">built 2026-12-21 09:50 UTC from <a href="https://github.com/thorwhalen/lag/commit/739b09fa5f2230c0d21aa51c18926358a424838b">739b09f</a> (master) · lag 0.0.5 · <a href="about-this-build.html">about this build</a></p>
 
                 </article>
               

@@ -73,7 +73,7 @@ With no values the answer is `met: None`: not known is not met.
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
 
-### lag.compare.compare(before, after, , stat='median', min_n=5, alpha=0.05, n_boot=2000, seed=0)
+### lag.compare.compare(before, after, `*`, stat='median', min_n=5, alpha=0.05, n_boot=2000, seed=0)
 
 Compare two samples of one metric: did it move, which way, by how much?
 

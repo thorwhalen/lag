@@ -1,32 +1,32 @@
 {
   "schema_version": 1,
-  "built_at": "2026-12-14T15:29:29Z",
+  "built_at": "2026-12-21T09:50:25Z",
   "package": {
     "name": "lag",
-    "version": "0.0.4",
+    "version": "0.0.5",
     "display_name": "lag",
     "source": "pyproject.toml"
   },
   "git": {
     "available": true,
-    "commit": "884bb3befc68f0240f50413d8eca4e6e59370194",
-    "short_commit": "884bb3b",
+    "commit": "739b09fa5f2230c0d21aa51c18926358a424838b",
+    "short_commit": "739b09f",
     "branch": "master",
     "tags": [],
     "dirty": false,
     "remote_url": "https://github.com/thorwhalen/lag",
-    "commit_url": "https://github.com/thorwhalen/lag/commit/884bb3befc68f0240f50413d8eca4e6e59370194",
+    "commit_url": "https://github.com/thorwhalen/lag/commit/739b09fa5f2230c0d21aa51c18926358a424838b",
     "error": null
   },
   "ci": {
     "provider": "github",
     "repository": "thorwhalen/lag",
-    "sha": "884bb3befc68f0240f50413d8eca4e6e59370194",
+    "sha": "739b09fa5f2230c0d21aa51c18926358a424838b",
     "sha_in_history": true,
     "ref": "refs/heads/master",
     "ref_name": "master",
-    "run_id": "49321970267",
-    "run_url": "https://github.com/thorwhalen/lag/actions/runs/49321970267",
+    "run_id": "50773630934",
+    "run_url": "https://github.com/thorwhalen/lag/actions/runs/50773630934",
     "server_url": "https://github.com"
   },
   "tools": {
@@ -60,16 +60,16 @@
   },
   "pypi": {
     "checked": true,
-    "latest": "0.0.5",
+    "latest": "0.0.6",
     "relation": "behind",
     "error": null
   },
-  "reproduce": "git clone https://github.com/thorwhalen/lag && cd lag\ngit checkout 884bb3befc68f0240f50413d8eca4e6e59370194\npip install \"epythet==0.2.26\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
+  "reproduce": "git clone https://github.com/thorwhalen/lag && cd lag\ngit checkout 739b09fa5f2230c0d21aa51c18926358a424838b\npip install \"epythet==0.2.26\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
   "warnings": [],
   "alignment": {
     "aligned": false,
     "notes": [
-      "The documented version (0.0.4) is behind the latest release on PyPI (0.0.5): `pip install lag` gives newer code than these docs describe."
+      "The documented version (0.0.5) is behind the latest release on PyPI (0.0.6): `pip install lag` gives newer code than these docs describe."
     ]
   }
 }
