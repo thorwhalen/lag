@@ -68,7 +68,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from lag.compare import check_slo, compare, summarize
+from lag.compare import _effect_threshold, check_slo, compare, summarize
 from lag.record import JsonlLog, default_log, measurement_line, now_iso, runs
 
 DFLT_PROBE = {
@@ -273,7 +273,7 @@ def _reported_metrics(
 
     >>> out = _reported_metrics('{"s": [{"value": 1, "group": {"tool": "a"}}, {"value": 2}]}')
     >>> out['s']
-    [{'value': 1, 'group': {'tool': 'a'}}, {'value': 2}]
+    [{'value': 1, 'group': {'tool': 'a'}}]
     """
     for text in reversed(stdout.strip().splitlines()):
         text = text.strip()
@@ -287,13 +287,27 @@ def _reported_metrics(
         for key, value in payload.items():
             name = f"reported_{key}" if key in reserved else key
             if isinstance(value, list):
-                entries = [f for f in map(_metric_fields, value) if f is not None]
+                entries = _grouped_entries(value)
             else:
                 entries = _metric_fields(value)
             if entries:
                 metrics[name] = entries
         return metrics
     return {}
+
+
+def _grouped_entries(value: list) -> list[dict[str, Any]]:
+    """The entries of a list-valued metric that name a group, the first of each group only.
+
+    A bare list of numbers is not a metric split by group: taking it would turn one
+    repeat into many samples.
+    """
+    out: dict[tuple, dict[str, Any]] = {}
+    for entry in value:
+        fields = _metric_fields(entry)
+        if fields is not None and "group" in fields:
+            out.setdefault(_group_key({"context": fields}), fields)
+    return list(out.values())
 
 
 def _metric_fields(entry: Any) -> dict[str, Any] | None:
@@ -313,7 +327,8 @@ def _metric_fields(entry: Any) -> dict[str, Any] | None:
     group = fields.get("group")
     if group is not None:
         if not isinstance(group, Mapping) or not all(
-            isinstance(v, (str, int, float)) for v in group.values()
+            isinstance(v, str) or (isinstance(v, (int, float)) and math.isfinite(v))
+            for v in group.values()
         ):
             return None  # a number that cannot be attributed to its group is not kept
         if group:
@@ -479,6 +494,7 @@ def run_spec(
         )
     for probe in selected:
         _probe_settings(probe, spec)  # refuse a bad probe before anything runs
+    _check_min_effects(spec.get("min_effects", ()))
     run, version = new_run_id(), _version(spec)
     workers = max(1, min(int(workers), MAX_WORKERS))
     lines: list[dict[str, Any]] = []
@@ -510,7 +526,9 @@ def run_spec(
 
 def _group_key(line) -> tuple:
     """A line's group as a sortable key; ``()`` for an ungrouped line."""
-    group = (line.get("context") or {}).get("group") or {}
+    group = (line.get("context") or {}).get("group")
+    if not isinstance(group, Mapping):
+        return ()
     return tuple(sorted((str(k), str(v)) for k, v in group.items()))
 
 
@@ -534,6 +552,19 @@ def _usable(lines, run, probe, metric, group=None):
 
 def _values(lines, run, probe, metric, group=None):
     return [l["value"] for l in _usable(lines, run, probe, metric, group)]
+
+
+def _check_min_effects(min_effects) -> list:
+    """``min_effects`` as a list, each entry checked now rather than at the first comparison."""
+    entries = list(min_effects)
+    for entry in entries:
+        keys = set(entry)
+        if not {"metric", "min_effect"} <= keys <= {"metric", "probe", "min_effect"}:
+            raise ValueError(
+                f"a min_effect entry takes metric, min_effect and optionally probe: {dict(entry)}"
+            )
+        _effect_threshold(entry["min_effect"])
+    return entries
 
 
 def _min_effect(min_effects, probe, metric):
@@ -577,8 +608,10 @@ def report(
     in ``vs_baseline`` when it differs), apart from ``n``, the number of measurement lines.
     ``compare`` still weighs every line equally: it does not use the denominator.
 
-    A grouped metric has one row per group (``row["group"]``). An SLO with a ``group``
-    checks that group; one without checks every group and is met only if each is.
+    A grouped metric has one row per group (``row["group"]``), including a group the
+    baseline had and this run lacks. An SLO with a ``group`` checks exactly that group;
+    one without checks every group and is met only if each is. A failed repeat counts
+    against every metric of its probe.
     ``min_effects`` (``{metric, probe?, min_effect}`` entries) set how large a change
     must be to count; see :func:`~lag.compare.compare`.
     """
@@ -590,28 +623,57 @@ def report(
     if baseline is None and run in order and order.index(run) > 0:
         baseline = order[order.index(run) - 1]
     current = [l for l in lines if l.get("run") == run]
-    min_effects = list(min_effects)
-    for entry in min_effects:
-        if not {"metric", "min_effect"} <= set(entry):
-            raise ValueError(
-                f"a min_effect entry needs metric and min_effect: {dict(entry)}"
-            )
-    keys = sorted({(l["probe"], l["metric"], _group_key(l)) for l in current})
+    min_effects = _check_min_effects(min_effects)
+    before_lines = [l for l in lines if baseline and l.get("run") == baseline]
+    ran = {l["probe"] for l in current}
+
+    def groups_of(probe, metric):
+        """The groups this metric has now or had in the baseline, so none vanishes unseen."""
+        return sorted(
+            {
+                _group_key(l)
+                for l in current + before_lines
+                if l["probe"] == probe and l["metric"] == metric and _group_key(l)
+            }
+        )
+
+    def failures(probe, mine):
+        """Failed repeats: a failed one writes no reported metric, so ask its ``wall_s`` too."""
+        own = sum(1 for l in mine if l.get("status") != "ok")
+        timed = sum(
+            1
+            for l in current
+            if l["probe"] == probe
+            and l["metric"] == "wall_s"
+            and l.get("status") != "ok"
+        )
+        return max(own, timed)
+
+    keys = {(l["probe"], l["metric"], _group_key(l)) for l in current}
+    keys |= {
+        (l["probe"], l["metric"], _group_key(l))
+        for l in before_lines
+        if l["probe"] in ran and _group_key(l)
+    }
     rows = []
-    for probe, metric, group in keys:
+    for probe, metric, group in sorted(keys):
         mine = [
             l
             for l in current
             if l["probe"] == probe and l["metric"] == metric and _group_key(l) == group
         ]
         values = _values(lines, run, probe, metric, group)
-        units = {l.get("unit", "") for l in mine}
+        units = {
+            l.get("unit", "")
+            for l in current + before_lines
+            if l["probe"] == probe and l["metric"] == metric
+        }
         row = {
             "probe": probe,
             "metric": metric,
             "unit": units.pop() if units else "",
             **summarize(values),
-            "failed": sum(1 for l in mine if l.get("status") != "ok"),
+            "failed": failures(probe, mine),
         }
         if group:
             row["group"] = dict(group)
@@ -637,15 +699,15 @@ def report(
         if slo.get("group"):
             wanted = [_group_key({"context": {"group": slo["group"]}})]
         else:
-            wanted = sorted({_group_key(l) for l in mine}) or [()]
+            wanted = groups_of(slo["probe"], metric)
+            if not wanted or any(not _group_key(l) for l in mine):
+                wanted = [()] + wanted
         for group in wanted:
             values = _values(lines, run, slo["probe"], metric, group)
             check = {**dict(slo), **check_slo(values, slo)}
             if group:
                 check["group"] = dict(group)
-            failed = sum(
-                1 for l in mine if _group_key(l) == group and l.get("status") != "ok"
-            )
+            failed = failures(slo["probe"], [l for l in mine if _group_key(l) == group])
             if failed:
                 check.update(
                     failed=failed, met=False

@@ -241,3 +241,57 @@ def test_a_change_smaller_than_min_effect_is_not_meaningful():
 def test_a_bad_min_effect_is_refused(bad):
     with pytest.raises(ValueError, match="min_effect"):
         compare([1] * 5, [2] * 5, min_effect=bad)
+
+
+def test_a_list_needs_groups_and_one_entry_per_group():
+    from lag.probe import _reported_metrics
+
+    g = {"tool": "a"}
+    out = _reported_metrics(
+        json.dumps(
+            {
+                "ids": [101, 102],
+                "s": [{"value": 1, "group": g}, {"value": 2, "group": g}, {"value": 3}],
+            }
+        )
+    )
+    assert out == {"s": [{"value": 1, "group": g}]}
+
+
+def _timed(run, status, repeat):
+    return measurement_line(
+        "d", "p", "wall_s", 0.1, run=run, repeat=repeat, status=status
+    )
+
+
+def test_failed_repeats_and_vanished_groups_do_not_pass_an_slo():
+    lines = [_metric("r1", 1, {"t": "a"}), _metric("r1", 1, {"t": "b"})]
+    lines += [_timed("r2", "ok", 0), _timed("r2", "error", 1), _metric("r2", 1, {"t": "a"})]
+    rep = report(lines, slos=[{"probe": "p", "metric": "score", "stat": "max", "max": 5}])
+    assert [(c["group"]["t"], c["met"]) for c in rep["slos"]] == [("a", False), ("b", False)]
+    gone = {r["group"]["t"]: r for r in rep["rows"] if r["metric"] == "score"}["b"]
+    assert gone["n"] == 0 and gone["failed"] == 1
+    fine = report(
+        [l for l in lines if l["status"] == "ok"],
+        slos=[{"probe": "p", "metric": "score", "stat": "max", "max": 5}],
+    )
+    assert [c["met"] for c in fine["slos"]] == [True, None]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [{"metric": "m", "min_effect": "5"}, {"metric": "m", "min_effect": 1, "group": {}}],
+)
+def test_a_bad_min_effects_entry_is_refused_before_anything_runs(entry):
+    spec = {**_one("raise SystemExit('ran')"), "min_effects": [entry]}
+    log = []
+    with pytest.raises(ValueError, match="min_effect"):
+        run_spec(spec, log=log)
+    assert log == []
+    with pytest.raises(ValueError, match="min_effect"):
+        report([_metric("r1", 1)], min_effects=[entry])
+
+
+def test_a_group_that_is_not_a_mapping_does_not_break_the_report():
+    line = measurement_line("d", "p", "score", 1, run="r", context={"group": "x"})
+    assert report([line])["rows"][0]["n"] == 1
