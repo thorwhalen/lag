@@ -306,7 +306,11 @@ def _grouped_entries(value: list) -> list[dict[str, Any]]:
     for entry in value:
         fields = _metric_fields(entry)
         if fields is None:  # a group reported without a usable number must not vanish
-            fields = _metric_fields({**entry, "value": 0}) if isinstance(entry, Mapping) else None
+            fields = (
+                _metric_fields({**entry, "value": 0})
+                if isinstance(entry, Mapping)
+                else None
+            )
             if fields is not None:
                 fields["value"] = None
         if fields is None or "group" not in fields:
