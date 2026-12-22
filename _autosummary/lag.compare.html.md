@@ -73,7 +73,7 @@ With no values the answer is `met: None`: not known is not met.
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
 
-### lag.compare.compare(before, after, `*`, stat='median', min_n=5, alpha=0.05, n_boot=2000, seed=0)
+### lag.compare.compare(before, after, `*`, stat='median', min_n=5, alpha=0.05, n_boot=2000, seed=0, min_effect=None)
 
 Compare two samples of one metric: did it move, which way, by how much?
 
@@ -83,6 +83,18 @@ otherwise `no detectable change`. Below `min_n` values a side it is
 `insufficient data`, with `need_n` saying how many to collect. Whether lower is
 better depends on the metric, so the verdict names the direction, not a
 judgement.
+
+`min_effect` says how large a change has to be to matter: a number is absolute
+(in the metric’s unit), a string `"5%"` is relative to the value before. A
+detectable change smaller than that gets the verdict `no meaningful change`, and
+`detectable` keeps the direction seen. A relative bound cannot be applied to a
+`before` of zero, so such a change stands.
+
+```pycon
+>>> c = compare([100, 100.1, 99.9, 100, 100], [99, 99.1, 98.9, 99, 99], min_effect='5%')
+>>> c['verdict'], c['detectable']
+('no meaningful change', 'lower')
+```
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]

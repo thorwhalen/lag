@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="../../_static/documentation_options.js?v=282f96c0"></script>
+    <script src="../../_static/documentation_options.js?v=1fd71caa"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -411,7 +411,7 @@ window.runMermaid = runMermaid;</script>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.5" />
+  <meta name="docsearch:version" content="0.0.6" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -877,6 +877,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">alpha</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.05</span><span class="p">,</span>
     <span class="n">n_boot</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2000</span><span class="p">,</span>
     <span class="n">seed</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+    <span class="n">min_effect</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Compare two samples of one metric: did it move, which way, by how much?</span>
 
@@ -886,7 +887,18 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    ``insufficient data``, with ``need_n`` saying how many to collect. Whether lower is</span>
 <span class="sd">    better depends on the metric, so the verdict names the direction, not a</span>
 <span class="sd">    judgement.</span>
+
+<span class="sd">    ``min_effect`` says how large a change has to be to matter: a number is absolute</span>
+<span class="sd">    (in the metric's unit), a string ``"5%"`` is relative to the value before. A</span>
+<span class="sd">    detectable change smaller than that gets the verdict ``no meaningful change``, and</span>
+<span class="sd">    ``detectable`` keeps the direction seen. A relative bound cannot be applied to a</span>
+<span class="sd">    ``before`` of zero, so such a change stands.</span>
+
+<span class="sd">    &gt;&gt;&gt; c = compare([100, 100.1, 99.9, 100, 100], [99, 99.1, 98.9, 99, 99], min_effect='5%')</span>
+<span class="sd">    &gt;&gt;&gt; c['verdict'], c['detectable']</span>
+<span class="sd">    ('no meaningful change', 'lower')</span>
 <span class="sd">    """</span>
+    <span class="n">threshold</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">min_effect</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">_effect_threshold</span><span class="p">(</span><span class="n">min_effect</span><span class="p">)</span>
     <span class="n">before</span> <span class="o">=</span> <span class="p">[</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">before</span> <span class="k">if</span> <span class="n">v</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">]</span>
     <span class="n">after</span> <span class="o">=</span> <span class="p">[</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">after</span> <span class="k">if</span> <span class="n">v</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">]</span>
     <span class="n">result</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"n_before"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">before</span><span class="p">),</span> <span class="s2">"n_after"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">after</span><span class="p">)}</span>
@@ -905,6 +917,12 @@ window.runMermaid = runMermaid;</script>
         <span class="n">verdict</span> <span class="o">=</span> <span class="s2">"lower"</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="n">verdict</span> <span class="o">=</span> <span class="s2">"no detectable change"</span>
+    <span class="k">if</span> <span class="n">threshold</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">verdict</span> <span class="o">!=</span> <span class="s2">"no detectable change"</span><span class="p">:</span>
+        <span class="n">size</span><span class="p">,</span> <span class="n">relative</span> <span class="o">=</span> <span class="n">threshold</span>
+        <span class="n">scale</span> <span class="o">=</span> <span class="nb">abs</span><span class="p">(</span><span class="n">b_stat</span><span class="p">)</span> <span class="k">if</span> <span class="n">relative</span> <span class="k">else</span> <span class="mf">1.0</span>
+        <span class="k">if</span> <span class="n">scale</span> <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">a_stat</span> <span class="o">-</span> <span class="n">b_stat</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">size</span> <span class="o">*</span> <span class="n">scale</span><span class="p">:</span>
+            <span class="n">result</span><span class="p">[</span><span class="s2">"detectable"</span><span class="p">]</span> <span class="o">=</span> <span class="n">verdict</span>
+            <span class="n">verdict</span> <span class="o">=</span> <span class="s2">"no meaningful change"</span>
     <span class="n">result</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
         <span class="p">{</span>
             <span class="s2">"stat"</span><span class="p">:</span> <span class="n">stat</span><span class="p">,</span>
@@ -919,6 +937,28 @@ window.runMermaid = runMermaid;</script>
     <span class="p">)</span>
     <span class="k">return</span> <span class="n">result</span></div>
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_effect_threshold</span><span class="p">(</span><span class="n">min_effect</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""``(size, is_relative)`` of a ``min_effect``: ``2.0`` is absolute, ``"5%"`` relative.</span>
+
+<span class="sd">    &gt;&gt;&gt; _effect_threshold("5%"), _effect_threshold(2)</span>
+<span class="sd">    ((0.05, True), (2.0, False))</span>
+<span class="sd">    """</span>
+    <span class="n">relative</span> <span class="o">=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">min_effect</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="n">min_effect</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"%"</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">min_effect</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="nb">isinstance</span><span class="p">(</span><span class="n">min_effect</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">relative</span>
+        <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span>
+        <span class="n">size</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">min_effect</span><span class="o">.</span><span class="n">strip</span><span class="p">()[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">100</span> <span class="k">if</span> <span class="n">relative</span> <span class="k">else</span> <span class="nb">float</span><span class="p">(</span><span class="n">min_effect</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
+        <span class="n">size</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">nan</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">size</span><span class="p">)</span> <span class="ow">and</span> <span class="n">size</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"min_effect is a number &gt;= 0 (absolute) or a percentage like '5%'; got </span><span class="si">{</span><span class="n">min_effect</span><span class="si">!r}</span><span class="s2">"</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">size</span><span class="p">,</span> <span class="n">relative</span>
 
 
 <div class="viewcode-block" id="check_slo">

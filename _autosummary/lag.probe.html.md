@@ -16,6 +16,8 @@ probes:
     kwargs: {k: 5}
 slos:
   - {probe: match, metric: wall_s, stat: p95, max: 2.0}
+min_effects:                                     # smaller changes are not news
+  - {metric: peak_rss_mb, min_effect: "2%"}
 ```
 
 Each repeat of each probe is a subprocess, timed from outside (`wall_s`) and
@@ -24,7 +26,12 @@ and the line says `killed-memory`, so a heavy probe is the first thing to die,
 never the machine. If the probe prints a JSON object as its last line of output,
 its numeric entries become metrics too (`{"hits": 40, "lookups": 50}`, or
 `{"hit_rate": {"value": 0.8, "n": 50}}`), which is how a probe reports what only
-it can see: cache hits, matches found, rows read.
+it can see: cache hits, matches found, rows read. A metric split by group (per tool,
+per version) is a list of entries, `{"score": [{"value": 0.9, "group": {"tool": "a"}},
+{"value": 0.7, "group": {"tool": "b"}}]}`; keep the number of groups small.
+
+A non-zero exit is a failure unless the probe says otherwise: with `ok_exit: [0, 3]`
+those codes are results, and the code is reported as the metric `exit`.
 
 A `call` probe runs `module:function` through `python -m lag call` in a fresh
 interpreter; the function’s own duration is reported as `call_s` (without the
@@ -58,7 +65,7 @@ to take a command and the limits and return the same small result mapping.
 |-----------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
 | [`new_run_id`](#lag.probe.new_run_id)()                                       | A run id that sorts by time: `20261214T101500Z-1a2b3c`.                            |
 | [`render_markdown`](#lag.probe.render_markdown)(rep)                               | A report as a Markdown table (one row per probe and metric), then the SLOs.        |
-| [`report`](#lag.probe.report)(lines, \*[, run, baseline, slos])           | Summarise one run (the latest by default) and compare it with a baseline run.      |
+| [`report`](#lag.probe.report)(lines, \*[, run, baseline, slos, ...])      | Summarise one run (the latest by default) and compare it with a baseline run.      |
 | [`run_probe`](#lag.probe.run_probe)(probe, spec, \*, run[, version, runner]) | All repeats of one probe, as measurement lines (warm-up repeats included, marked). |
 | [`run_spec`](#lag.probe.run_spec)(spec, \*[, log, probes, workers, runner]) | Run a spec's probes, append their lines to `log`, and return them.                 |
 | [`subprocess_runner`](#lag.probe.subprocess_runner)(cmd, \*[, timeout_s, ...])       | Run one command, timed from outside, killed past its time or memory limit.         |
@@ -92,16 +99,24 @@ A report as a Markdown table (one row per probe and metric), then the SLOs.
 * **Return type:**
   [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
 
-### lag.probe.report(lines, `*`, run=None, baseline=None, slos=())
+### lag.probe.report(lines, `*`, run=None, baseline=None, slos=(), min_effects=())
 
 Summarise one run (the latest by default) and compare it with a baseline run.
 
 The baseline defaults to the run before. Warm-up repeats and failed
-measurements are left out of every figure and counted under `failed`.
+measurements are left out of every figure; failures are counted under `failed` (a
+failed warm-up only when the probe never got past it).
 A metric whose lines carry `n` (the denominator of a rate or a mean) shows the
 denominator as `denominator` (`"40-50"` when repeats disagree; the baseline’s is
 in `vs_baseline` when it differs), apart from `n`, the number of measurement lines.
 `compare` still weighs every line equally: it does not use the denominator.
+
+A grouped metric has one row per group (`row["group"]`), including a group the
+baseline had and this run lacks. An SLO with a `group` checks exactly that group;
+one without checks every group and is met only if each is. A failed repeat counts
+against every metric of its probe.
+`min_effects` (`{metric, probe?, min_effect}` entries) set how large a change
+must be to count; see [`compare()`](lag.compare.html.md#lag.compare.compare).
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]

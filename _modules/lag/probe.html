@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="../../_static/documentation_options.js?v=282f96c0"></script>
+    <script src="../../_static/documentation_options.js?v=1fd71caa"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -411,7 +411,7 @@ window.runMermaid = runMermaid;</script>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.5" />
+  <meta name="docsearch:version" content="0.0.6" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -718,6 +718,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        kwargs: {k: 5}</span>
 <span class="sd">    slos:</span>
 <span class="sd">      - {probe: match, metric: wall_s, stat: p95, max: 2.0}</span>
+<span class="sd">    min_effects:                                     # smaller changes are not news</span>
+<span class="sd">      - {metric: peak_rss_mb, min_effect: "2%"}</span>
 
 <span class="sd">Each repeat of each probe is a subprocess, timed from outside (``wall_s``) and</span>
 <span class="sd">watched for memory (``peak_rss_mb``): when it passes ``mem_limit_mb`` it is killed</span>
@@ -725,7 +727,12 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">never the machine. If the probe prints a JSON object as its last line of output,</span>
 <span class="sd">its numeric entries become metrics too (``{"hits": 40, "lookups": 50}``, or</span>
 <span class="sd">``{"hit_rate": {"value": 0.8, "n": 50}}``), which is how a probe reports what only</span>
-<span class="sd">it can see: cache hits, matches found, rows read.</span>
+<span class="sd">it can see: cache hits, matches found, rows read. A metric split by group (per tool,</span>
+<span class="sd">per version) is a list of entries, ``{"score": [{"value": 0.9, "group": {"tool": "a"}},</span>
+<span class="sd">{"value": 0.7, "group": {"tool": "b"}}]}``; keep the number of groups small.</span>
+
+<span class="sd">A non-zero exit is a failure unless the probe says otherwise: with ``ok_exit: [0, 3]``</span>
+<span class="sd">those codes are results, and the code is reported as the metric ``exit``.</span>
 
 <span class="sd">A ``call`` probe runs ``module:function`` through ``python -m lag call`` in a fresh</span>
 <span class="sd">interpreter; the function's own duration is reported as ``call_s`` (without the</span>
@@ -764,10 +771,16 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Iterable</span><span class="p">,</span> <span class="n">Mapping</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">lag.compare</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_slo</span><span class="p">,</span> <span class="n">compare</span><span class="p">,</span> <span class="n">summarize</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">lag.compare</span><span class="w"> </span><span class="kn">import</span> <span class="n">_effect_threshold</span><span class="p">,</span> <span class="n">check_slo</span><span class="p">,</span> <span class="n">compare</span><span class="p">,</span> <span class="n">summarize</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">lag.record</span><span class="w"> </span><span class="kn">import</span> <span class="n">JsonlLog</span><span class="p">,</span> <span class="n">default_log</span><span class="p">,</span> <span class="n">measurement_line</span><span class="p">,</span> <span class="n">now_iso</span><span class="p">,</span> <span class="n">runs</span>
 
-<span class="n">DFLT_PROBE</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"repeats"</span><span class="p">:</span> <span class="mi">5</span><span class="p">,</span> <span class="s2">"warmup"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"timeout_s"</span><span class="p">:</span> <span class="mf">600.0</span><span class="p">,</span> <span class="s2">"mem_limit_mb"</span><span class="p">:</span> <span class="kc">None</span><span class="p">}</span>
+<span class="n">DFLT_PROBE</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"repeats"</span><span class="p">:</span> <span class="mi">5</span><span class="p">,</span>
+    <span class="s2">"warmup"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
+    <span class="s2">"timeout_s"</span><span class="p">:</span> <span class="mf">600.0</span><span class="p">,</span>
+    <span class="s2">"mem_limit_mb"</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="s2">"ok_exit"</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">}</span>
 <span class="c1">#: The most probes run at once. Heavy measurement must not starve the machine.</span>
 <span class="n">MAX_WORKERS</span> <span class="o">=</span> <span class="mi">2</span>
 <span class="n">_WATCH_S</span> <span class="o">=</span> <span class="mf">0.1</span>
@@ -813,7 +826,21 @@ window.runMermaid = runMermaid;</script>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
             <span class="sa">f</span><span class="s2">"probe </span><span class="si">{</span><span class="n">settings</span><span class="p">[</span><span class="s1">'id'</span><span class="p">]</span><span class="si">!r}</span><span class="s2"> needs exactly one of 'cmd' or 'call'"</span>
         <span class="p">)</span>
+    <span class="n">_ok_exits</span><span class="p">(</span><span class="n">settings</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">settings</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_ok_exits</span><span class="p">(</span><span class="n">settings</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""The exit codes that are results, not failures; None when the probe names none."""</span>
+    <span class="n">codes</span> <span class="o">=</span> <span class="n">settings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"ok_exit"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">codes</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">codes</span> <span class="o">=</span> <span class="n">codes</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">codes</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">))</span> <span class="k">else</span> <span class="p">[</span><span class="n">codes</span><span class="p">]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">codes</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">codes</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"probe </span><span class="si">{</span><span class="n">settings</span><span class="p">[</span><span class="s1">'id'</span><span class="p">]</span><span class="si">!r}</span><span class="s2">: ok_exit is an exit code or a list of them; got </span><span class="si">{</span><span class="n">settings</span><span class="p">[</span><span class="s1">'ok_exit'</span><span class="p">]</span><span class="si">!r}</span><span class="s2">"</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="nb">frozenset</span><span class="p">(</span><span class="n">codes</span><span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_command</span><span class="p">(</span><span class="n">settings</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
@@ -945,35 +972,84 @@ window.runMermaid = runMermaid;</script>
 <span class="n">RESERVED</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"wall_s"</span><span class="p">,</span> <span class="s2">"peak_rss_mb"</span><span class="p">})</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_reported_metrics</span><span class="p">(</span><span class="n">stdout</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
-<span class="w">    </span><span class="sd">"""Numeric entries of the last JSON object printed, as {metric: {value, n?, unit?}}."""</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_reported_metrics</span><span class="p">(</span>
+    <span class="n">stdout</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">reserved</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">RESERVED</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""The numeric entries of the last JSON object printed: ``{metric: {value, n?, unit?, group?}}``.</span>
+
+<span class="sd">    A metric split by group is reported as a list of such entries, each with its own</span>
+<span class="sd">    ``group`` (a flat mapping of names to strings or numbers), and comes back as a list.</span>
+
+<span class="sd">    &gt;&gt;&gt; out = _reported_metrics('{"s": [{"value": 1, "group": {"tool": "a"}}, {"value": 2}]}')</span>
+<span class="sd">    &gt;&gt;&gt; out['s']</span>
+<span class="sd">    [{'value': 1, 'group': {'tool': 'a'}}]</span>
+<span class="sd">    """</span>
     <span class="k">for</span> <span class="n">text</span> <span class="ow">in</span> <span class="nb">reversed</span><span class="p">(</span><span class="n">stdout</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()):</span>
         <span class="n">text</span> <span class="o">=</span> <span class="n">text</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">text</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"{"</span><span class="p">)</span> <span class="ow">and</span> <span class="n">text</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"}"</span><span class="p">)):</span>
             <span class="k">continue</span>
         <span class="k">try</span><span class="p">:</span>
             <span class="n">payload</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
-        <span class="k">except</span> <span class="n">json</span><span class="o">.</span><span class="n">JSONDecodeError</span><span class="p">:</span>
+        <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>  <span class="c1"># bad JSON, or a number past the digit limit</span>
             <span class="k">return</span> <span class="p">{}</span>
         <span class="n">metrics</span> <span class="o">=</span> <span class="p">{}</span>
         <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">payload</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-            <span class="n">fields</span> <span class="o">=</span> <span class="n">value</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">)</span> <span class="k">else</span> <span class="p">{</span><span class="s2">"value"</span><span class="p">:</span> <span class="n">value</span><span class="p">}</span>
-            <span class="n">number</span> <span class="o">=</span> <span class="n">fields</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"value"</span><span class="p">)</span>
-            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">number</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">number</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)):</span>
-                <span class="k">continue</span>
-            <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">number</span><span class="p">):</span>
-                <span class="k">continue</span>
-            <span class="n">name</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"reported_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">RESERVED</span> <span class="k">else</span> <span class="n">key</span>
-            <span class="n">metrics</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
-                <span class="n">k</span><span class="p">:</span> <span class="n">fields</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"value"</span><span class="p">,</span> <span class="s2">"n"</span><span class="p">,</span> <span class="s2">"unit"</span><span class="p">)</span> <span class="k">if</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">fields</span>
-            <span class="p">}</span>
-            <span class="n">count</span> <span class="o">=</span> <span class="n">metrics</span><span class="p">[</span><span class="n">name</span><span class="p">]</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"n"</span><span class="p">)</span>
-            <span class="k">if</span> <span class="s2">"n"</span> <span class="ow">in</span> <span class="n">metrics</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="ow">and</span> <span class="p">(</span>
-                <span class="nb">isinstance</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">or</span> <span class="n">count</span> <span class="o">&lt;</span> <span class="mi">0</span>
-            <span class="p">):</span>
-                <span class="k">del</span> <span class="n">metrics</span><span class="p">[</span><span class="n">name</span><span class="p">][</span><span class="s2">"n"</span><span class="p">]</span>  <span class="c1"># a denominator is a whole number, 0 or more</span>
+            <span class="n">name</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"reported_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">reserved</span> <span class="k">else</span> <span class="n">key</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">list</span><span class="p">):</span>
+                <span class="n">entries</span> <span class="o">=</span> <span class="n">_grouped_entries</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">entries</span> <span class="o">=</span> <span class="n">_metric_fields</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">entries</span><span class="p">:</span>
+                <span class="n">metrics</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">entries</span>
         <span class="k">return</span> <span class="n">metrics</span>
     <span class="k">return</span> <span class="p">{}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_grouped_entries</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="nb">list</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""The entries of a list-valued metric that name a group, the first of each group only.</span>
+
+<span class="sd">    A bare list of numbers is not a metric split by group: taking it would turn one</span>
+<span class="sd">    repeat into many samples.</span>
+<span class="sd">    """</span>
+    <span class="n">out</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">tuple</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
+        <span class="n">fields</span> <span class="o">=</span> <span class="n">_metric_fields</span><span class="p">(</span><span class="n">entry</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">fields</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="s2">"group"</span> <span class="ow">in</span> <span class="n">fields</span><span class="p">:</span>
+            <span class="n">out</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="n">_group_key</span><span class="p">({</span><span class="s2">"context"</span><span class="p">:</span> <span class="n">fields</span><span class="p">}),</span> <span class="n">fields</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_is_finite</span><span class="p">(</span><span class="n">number</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>  <span class="c1"># an integer too large for a float</span>
+        <span class="k">return</span> <span class="kc">False</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_metric_fields</span><span class="p">(</span><span class="n">entry</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""One reported entry as ``{value, n?, unit?, group?}``; None if it has no finite number."""</span>
+    <span class="n">fields</span> <span class="o">=</span> <span class="n">entry</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">entry</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">)</span> <span class="k">else</span> <span class="p">{</span><span class="s2">"value"</span><span class="p">:</span> <span class="n">entry</span><span class="p">}</span>
+    <span class="n">number</span> <span class="o">=</span> <span class="n">fields</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"value"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">number</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">number</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">_is_finite</span><span class="p">(</span><span class="n">number</span><span class="p">):</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">out</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">fields</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"value"</span><span class="p">,</span> <span class="s2">"n"</span><span class="p">,</span> <span class="s2">"unit"</span><span class="p">)</span> <span class="k">if</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">fields</span><span class="p">}</span>
+    <span class="n">count</span> <span class="o">=</span> <span class="n">out</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"n"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="s2">"n"</span> <span class="ow">in</span> <span class="n">out</span> <span class="ow">and</span> <span class="p">(</span>
+        <span class="nb">isinstance</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">or</span> <span class="n">count</span> <span class="o">&lt;</span> <span class="mi">0</span>
+    <span class="p">):</span>
+        <span class="k">del</span> <span class="n">out</span><span class="p">[</span><span class="s2">"n"</span><span class="p">]</span>  <span class="c1"># a denominator is a whole number, 0 or more</span>
+    <span class="n">group</span> <span class="o">=</span> <span class="n">fields</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"group"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">group</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span>
+            <span class="nb">isinstance</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">))</span> <span class="ow">and</span> <span class="n">_is_finite</span><span class="p">(</span><span class="n">v</span><span class="p">))</span>
+            <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">group</span><span class="o">.</span><span class="n">values</span><span class="p">()</span>
+        <span class="p">):</span>
+            <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># a number that cannot be attributed to its group is not kept</span>
+        <span class="k">if</span> <span class="n">group</span><span class="p">:</span>
+            <span class="n">out</span><span class="p">[</span><span class="s2">"group"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">group</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">out</span>
 
 
 <span class="c1"># --------------------------------------------------------------------------- run</span>
@@ -1027,6 +1103,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">cwd</span> <span class="o">=</span> <span class="n">settings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"cwd"</span><span class="p">)</span> <span class="ow">or</span> <span class="n">spec</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"cwd"</span><span class="p">)</span> <span class="ow">or</span> <span class="n">spec</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"_dir"</span><span class="p">)</span>
     <span class="n">env</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="n">spec</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"env"</span><span class="p">,</span> <span class="p">{}),</span> <span class="o">**</span><span class="n">settings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"env"</span><span class="p">,</span> <span class="p">{})}</span>
     <span class="n">warmup</span><span class="p">,</span> <span class="n">repeats</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">settings</span><span class="p">[</span><span class="s2">"warmup"</span><span class="p">]),</span> <span class="nb">int</span><span class="p">(</span><span class="n">settings</span><span class="p">[</span><span class="s2">"repeats"</span><span class="p">])</span>
+    <span class="n">ok_exits</span> <span class="o">=</span> <span class="n">_ok_exits</span><span class="p">(</span><span class="n">settings</span><span class="p">)</span>
     <span class="n">lines</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[]</span>
     <span class="k">for</span> <span class="n">index</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">warmup</span> <span class="o">+</span> <span class="n">repeats</span><span class="p">):</span>
         <span class="n">result</span> <span class="o">=</span> <span class="n">runner</span><span class="p">(</span>
@@ -1042,7 +1119,10 @@ window.runMermaid = runMermaid;</script>
             <span class="n">warm</span><span class="o">=</span><span class="n">index</span> <span class="o">&gt;=</span> <span class="n">warmup</span> <span class="k">if</span> <span class="n">warmup</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
             <span class="n">version</span><span class="o">=</span><span class="n">version</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="n">ok</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="s2">"status"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"ok"</span>
+        <span class="n">status</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="s2">"status"</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">ok_exits</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">status</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"ok"</span><span class="p">,</span> <span class="s2">"error"</span><span class="p">}:</span>
+            <span class="n">status</span> <span class="o">=</span> <span class="s2">"ok"</span> <span class="k">if</span> <span class="n">result</span><span class="p">[</span><span class="s2">"exit"</span><span class="p">]</span> <span class="ow">in</span> <span class="n">ok_exits</span> <span class="k">else</span> <span class="s2">"error"</span>
+        <span class="n">ok</span> <span class="o">=</span> <span class="n">status</span> <span class="o">==</span> <span class="s2">"ok"</span>
         <span class="n">context</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"exit"</span><span class="p">:</span> <span class="n">result</span><span class="p">[</span><span class="s2">"exit"</span><span class="p">]}</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">ok</span><span class="p">:</span>
             <span class="n">context</span><span class="p">[</span><span class="s2">"stderr_tail"</span><span class="p">]</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"stderr"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)[</span><span class="o">-</span><span class="mi">400</span><span class="p">:]</span>
@@ -1053,7 +1133,7 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">"wall_s"</span><span class="p">,</span>
                 <span class="n">result</span><span class="p">[</span><span class="s2">"wall_s"</span><span class="p">],</span>
                 <span class="n">unit</span><span class="o">=</span><span class="s2">"s"</span><span class="p">,</span>
-                <span class="n">status</span><span class="o">=</span><span class="n">result</span><span class="p">[</span><span class="s2">"status"</span><span class="p">],</span>
+                <span class="n">status</span><span class="o">=</span><span class="n">status</span><span class="p">,</span>
                 <span class="n">context</span><span class="o">=</span><span class="n">context</span><span class="p">,</span>
                 <span class="o">**</span><span class="n">common</span><span class="p">,</span>
             <span class="p">)</span>
@@ -1065,12 +1145,27 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">"peak_rss_mb"</span><span class="p">,</span>
                 <span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"peak_rss_mb"</span><span class="p">),</span>
                 <span class="n">unit</span><span class="o">=</span><span class="s2">"MB"</span><span class="p">,</span>
-                <span class="n">status</span><span class="o">=</span><span class="n">result</span><span class="p">[</span><span class="s2">"status"</span><span class="p">],</span>
+                <span class="n">status</span><span class="o">=</span><span class="n">status</span><span class="p">,</span>
                 <span class="o">**</span><span class="n">common</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">ok</span><span class="p">:</span>
-            <span class="k">for</span> <span class="n">metric</span><span class="p">,</span> <span class="n">fields</span> <span class="ow">in</span> <span class="n">_reported_metrics</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"stdout"</span><span class="p">,</span> <span class="s2">""</span><span class="p">))</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="n">reserved</span> <span class="o">=</span> <span class="n">RESERVED</span> <span class="k">if</span> <span class="n">ok_exits</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">RESERVED</span> <span class="o">|</span> <span class="p">{</span><span class="s2">"exit"</span><span class="p">}</span>
+            <span class="k">if</span> <span class="n">ok_exits</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                    <span class="n">measurement_line</span><span class="p">(</span>
+                        <span class="n">system</span><span class="p">,</span> <span class="n">settings</span><span class="p">[</span><span class="s2">"id"</span><span class="p">],</span> <span class="s2">"exit"</span><span class="p">,</span> <span class="n">result</span><span class="p">[</span><span class="s2">"exit"</span><span class="p">],</span> <span class="o">**</span><span class="n">common</span>
+                    <span class="p">)</span>
+                <span class="p">)</span>
+            <span class="n">reported</span> <span class="o">=</span> <span class="n">_reported_metrics</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"stdout"</span><span class="p">,</span> <span class="s2">""</span><span class="p">),</span> <span class="n">reserved</span><span class="o">=</span><span class="n">reserved</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">metric</span><span class="p">,</span> <span class="n">fields</span> <span class="ow">in</span> <span class="p">(</span>
+                <span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">fields</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">reported</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+                <span class="k">for</span> <span class="n">fields</span> <span class="ow">in</span> <span class="p">(</span><span class="n">entry</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">entry</span><span class="p">,</span> <span class="nb">list</span><span class="p">)</span> <span class="k">else</span> <span class="p">[</span><span class="n">entry</span><span class="p">])</span>
+            <span class="p">):</span>
+                <span class="n">extra</span> <span class="o">=</span> <span class="p">(</span>
+                    <span class="p">{</span><span class="s2">"context"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"group"</span><span class="p">:</span> <span class="n">fields</span><span class="p">[</span><span class="s2">"group"</span><span class="p">]}}</span> <span class="k">if</span> <span class="s2">"group"</span> <span class="ow">in</span> <span class="n">fields</span> <span class="k">else</span> <span class="p">{}</span>
+                <span class="p">)</span>
                 <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
                     <span class="n">measurement_line</span><span class="p">(</span>
                         <span class="n">system</span><span class="p">,</span>
@@ -1080,6 +1175,7 @@ window.runMermaid = runMermaid;</script>
                         <span class="n">unit</span><span class="o">=</span><span class="n">fields</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"unit"</span><span class="p">,</span> <span class="s2">""</span><span class="p">),</span>
                         <span class="n">n</span><span class="o">=</span><span class="n">fields</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"n"</span><span class="p">),</span>
                         <span class="o">**</span><span class="n">common</span><span class="p">,</span>
+                        <span class="o">**</span><span class="n">extra</span><span class="p">,</span>
                     <span class="p">)</span>
                 <span class="p">)</span>
         <span class="k">if</span> <span class="n">result</span><span class="p">[</span><span class="s2">"status"</span><span class="p">]</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"timeout"</span><span class="p">,</span> <span class="s2">"killed-memory"</span><span class="p">}:</span>
@@ -1122,6 +1218,8 @@ window.runMermaid = runMermaid;</script>
         <span class="p">)</span>
     <span class="k">for</span> <span class="n">probe</span> <span class="ow">in</span> <span class="n">selected</span><span class="p">:</span>
         <span class="n">_probe_settings</span><span class="p">(</span><span class="n">probe</span><span class="p">,</span> <span class="n">spec</span><span class="p">)</span>  <span class="c1"># refuse a bad probe before anything runs</span>
+    <span class="n">_check_min_effects</span><span class="p">(</span><span class="n">spec</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"min_effects"</span><span class="p">))</span>
+    <span class="n">_check_slos</span><span class="p">(</span><span class="n">spec</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"slos"</span><span class="p">))</span>
     <span class="n">run</span><span class="p">,</span> <span class="n">version</span> <span class="o">=</span> <span class="n">new_run_id</span><span class="p">(),</span> <span class="n">_version</span><span class="p">(</span><span class="n">spec</span><span class="p">)</span>
     <span class="n">workers</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">min</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">workers</span><span class="p">),</span> <span class="n">MAX_WORKERS</span><span class="p">))</span>
     <span class="n">lines</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[]</span>
@@ -1152,8 +1250,19 @@ window.runMermaid = runMermaid;</script>
 <span class="c1"># ------------------------------------------------------------------------ report</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_usable</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""The measurement lines a figure is made from: ok, not warm-up, with a value."""</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_group_key</span><span class="p">(</span><span class="n">line</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""A line's group as a sortable key; ``()`` for an ungrouped line."""</span>
+    <span class="n">group</span> <span class="o">=</span> <span class="p">(</span><span class="n">line</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"context"</span><span class="p">)</span> <span class="ow">or</span> <span class="p">{})</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"group"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+        <span class="k">return</span> <span class="p">()</span>
+    <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">sorted</span><span class="p">((</span><span class="nb">str</span><span class="p">(</span><span class="n">k</span><span class="p">),</span> <span class="nb">str</span><span class="p">(</span><span class="n">v</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">group</span><span class="o">.</span><span class="n">items</span><span class="p">()))</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_usable</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The measurement lines a figure is made from: ok, not warm-up, with a value.</span>
+
+<span class="sd">    ``group``: a group key to keep only its lines; None keeps every group.</span>
+<span class="sd">    """</span>
     <span class="k">return</span> <span class="p">[</span>
         <span class="n">l</span>
         <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">lines</span>
@@ -1163,17 +1272,61 @@ window.runMermaid = runMermaid;</script>
         <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"status"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"ok"</span>
         <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"warm"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">False</span>
         <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"value"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="ow">and</span> <span class="p">(</span><span class="n">group</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span> <span class="o">==</span> <span class="n">group</span><span class="p">)</span>
     <span class="p">]</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">):</span>
-    <span class="k">return</span> <span class="p">[</span><span class="n">l</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">_usable</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">)]</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">l</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">_usable</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">)]</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_denominator</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_check_slos</span><span class="p">(</span><span class="n">slos</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""``slos`` as a list; a ``group`` must be a mapping, or it would check the wrong lines."""</span>
+    <span class="n">entries</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">slos</span> <span class="ow">or</span> <span class="p">())</span>
+    <span class="k">for</span> <span class="n">slo</span> <span class="ow">in</span> <span class="n">entries</span><span class="p">:</span>
+        <span class="n">group</span> <span class="o">=</span> <span class="n">slo</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"group"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">group</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"an SLO's group is a mapping such as </span><span class="se">{{</span><span class="s2">tool: a</span><span class="se">}}</span><span class="s2">: </span><span class="si">{</span><span class="n">group</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+    <span class="k">return</span> <span class="n">entries</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_check_min_effects</span><span class="p">(</span><span class="n">min_effects</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""``min_effects`` as a list, each entry checked now rather than at the first comparison."""</span>
+    <span class="n">entries</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">min_effects</span> <span class="ow">or</span> <span class="p">())</span>
+    <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">entries</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">entry</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"min_effects is a list of min_effect entries, not </span><span class="si">{</span><span class="n">entry</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="n">keys</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">entry</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">{</span><span class="s2">"metric"</span><span class="p">,</span> <span class="s2">"min_effect"</span><span class="p">}</span> <span class="o">&lt;=</span> <span class="n">keys</span> <span class="o">&lt;=</span> <span class="p">{</span><span class="s2">"metric"</span><span class="p">,</span> <span class="s2">"probe"</span><span class="p">,</span> <span class="s2">"min_effect"</span><span class="p">}:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"a min_effect entry takes metric, min_effect and optionally probe: </span><span class="si">{</span><span class="nb">dict</span><span class="p">(</span><span class="n">entry</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="n">_effect_threshold</span><span class="p">(</span><span class="n">entry</span><span class="p">[</span><span class="s2">"min_effect"</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">entries</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_min_effect</span><span class="p">(</span><span class="n">min_effects</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The ``min_effect`` for one probe and metric: an entry naming the probe wins over one that does not."""</span>
+    <span class="n">found</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">min_effects</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">entry</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"metric"</span><span class="p">)</span> <span class="o">==</span> <span class="n">metric</span> <span class="ow">and</span> <span class="n">entry</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"probe"</span><span class="p">)</span> <span class="ow">in</span> <span class="p">(</span><span class="kc">None</span><span class="p">,</span> <span class="n">probe</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">found</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">entry</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"probe"</span><span class="p">)</span> <span class="o">==</span> <span class="n">probe</span><span class="p">:</span>
+                <span class="n">found</span> <span class="o">=</span> <span class="n">entry</span>
+    <span class="k">return</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">found</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">found</span><span class="p">[</span><span class="s2">"min_effect"</span><span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_denominator</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""What the metric's usable lines report their value is over: ``50``, or ``"40-50"`` when</span>
 <span class="sd">    the repeats disagree (so a changed denominator is never hidden); None when none gives one."""</span>
-    <span class="n">ns</span> <span class="o">=</span> <span class="p">[</span><span class="n">l</span><span class="p">[</span><span class="s2">"n"</span><span class="p">]</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">_usable</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">)</span> <span class="k">if</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"n"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">]</span>
+    <span class="n">ns</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="n">l</span><span class="p">[</span><span class="s2">"n"</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">_usable</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"n"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+    <span class="p">]</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">ns</span><span class="p">:</span>
         <span class="k">return</span> <span class="kc">None</span>
     <span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">ns</span><span class="p">),</span> <span class="nb">max</span><span class="p">(</span><span class="n">ns</span><span class="p">)</span>
@@ -1188,15 +1341,24 @@ window.runMermaid = runMermaid;</script>
     <span class="n">run</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">baseline</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">slos</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="p">(),</span>
+    <span class="n">min_effects</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="p">(),</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Summarise one run (the latest by default) and compare it with a baseline run.</span>
 
 <span class="sd">    The baseline defaults to the run before. Warm-up repeats and failed</span>
-<span class="sd">    measurements are left out of every figure and counted under ``failed``.</span>
+<span class="sd">    measurements are left out of every figure; failures are counted under ``failed`` (a</span>
+<span class="sd">    failed warm-up only when the probe never got past it).</span>
 <span class="sd">    A metric whose lines carry ``n`` (the denominator of a rate or a mean) shows the</span>
 <span class="sd">    denominator as ``denominator`` (``"40-50"`` when repeats disagree; the baseline's is</span>
 <span class="sd">    in ``vs_baseline`` when it differs), apart from ``n``, the number of measurement lines.</span>
 <span class="sd">    ``compare`` still weighs every line equally: it does not use the denominator.</span>
+
+<span class="sd">    A grouped metric has one row per group (``row["group"]``), including a group the</span>
+<span class="sd">    baseline had and this run lacks. An SLO with a ``group`` checks exactly that group;</span>
+<span class="sd">    one without checks every group and is met only if each is. A failed repeat counts</span>
+<span class="sd">    against every metric of its probe.</span>
+<span class="sd">    ``min_effects`` (``{metric, probe?, min_effect}`` entries) set how large a change</span>
+<span class="sd">    must be to count; see :func:`~lag.compare.compare`.</span>
 <span class="sd">    """</span>
     <span class="n">lines</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">lines</span><span class="p">)</span>
     <span class="n">order</span> <span class="o">=</span> <span class="n">runs</span><span class="p">(</span><span class="n">lines</span><span class="p">)</span>
@@ -1206,55 +1368,115 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">baseline</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">run</span> <span class="ow">in</span> <span class="n">order</span> <span class="ow">and</span> <span class="n">order</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">run</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
         <span class="n">baseline</span> <span class="o">=</span> <span class="n">order</span><span class="p">[</span><span class="n">order</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">run</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span>
     <span class="n">current</span> <span class="o">=</span> <span class="p">[</span><span class="n">l</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">lines</span> <span class="k">if</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"run"</span><span class="p">)</span> <span class="o">==</span> <span class="n">run</span><span class="p">]</span>
-    <span class="n">keys</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">({(</span><span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">])</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span><span class="p">})</span>
-    <span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
-    <span class="k">for</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span> <span class="ow">in</span> <span class="n">keys</span><span class="p">:</span>
-        <span class="n">values</span> <span class="o">=</span> <span class="n">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">)</span>
-        <span class="n">units</span> <span class="o">=</span> <span class="p">{</span>
-            <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"unit"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
-            <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span>
-            <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">probe</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span>
-        <span class="p">}</span>
-        <span class="n">failed</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span>
+    <span class="n">min_effects</span> <span class="o">=</span> <span class="n">_check_min_effects</span><span class="p">(</span><span class="n">min_effects</span><span class="p">)</span>
+    <span class="n">slos</span> <span class="o">=</span> <span class="n">_check_slos</span><span class="p">(</span><span class="n">slos</span><span class="p">)</span>
+    <span class="n">before_lines</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="n">l</span>
+        <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">lines</span>
+        <span class="k">if</span> <span class="n">baseline</span>
+        <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"run"</span><span class="p">)</span> <span class="o">==</span> <span class="n">baseline</span>
+        <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"warm"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">False</span>
+        <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"status"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"ok"</span>
+    <span class="p">]</span>
+    <span class="n">ran</span> <span class="o">=</span> <span class="p">{</span><span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span><span class="p">}</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">groups_of</span><span class="p">(</span><span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""The groups this metric has now or had in the baseline, so none vanishes unseen."""</span>
+        <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span>
+            <span class="p">{</span>
+                <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span> <span class="o">+</span> <span class="n">before_lines</span>
+                <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">probe</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span> <span class="ow">and</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span>
+            <span class="p">}</span>
+        <span class="p">)</span>
+
+    <span class="c1">#: probes with at least one measured (not warm-up) repeat in this run</span>
+    <span class="n">measured</span> <span class="o">=</span> <span class="p">{</span><span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span> <span class="k">if</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"warm"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">False</span><span class="p">}</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">failures</span><span class="p">(</span><span class="n">probe</span><span class="p">,</span> <span class="n">mine</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Failed repeats: a failed one writes no reported metric, so ask its ``wall_s`` too.</span>
+
+<span class="sd">        A failed warm-up is not a sample, unless the probe never got past it.</span>
+<span class="sd">        """</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">failed</span><span class="p">(</span><span class="n">line</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">probe</span> <span class="ow">in</span> <span class="n">measured</span> <span class="ow">and</span> <span class="n">line</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"warm"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">False</span><span class="p">:</span>
+                <span class="k">return</span> <span class="kc">False</span>
+            <span class="k">return</span> <span class="n">line</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"status"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"ok"</span>
+
+        <span class="n">own</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="mi">1</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">mine</span> <span class="k">if</span> <span class="n">failed</span><span class="p">(</span><span class="n">l</span><span class="p">))</span>
+        <span class="n">timed</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span>
             <span class="mi">1</span>
             <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span>
-            <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">probe</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span> <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"status"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"ok"</span>
+            <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">probe</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"wall_s"</span> <span class="ow">and</span> <span class="n">failed</span><span class="p">(</span><span class="n">l</span><span class="p">)</span>
         <span class="p">)</span>
+        <span class="k">return</span> <span class="nb">max</span><span class="p">(</span><span class="n">own</span><span class="p">,</span> <span class="n">timed</span><span class="p">)</span>
+
+    <span class="n">keys</span> <span class="o">=</span> <span class="p">{(</span><span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">],</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">))</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span><span class="p">}</span>
+    <span class="n">keys</span> <span class="o">|=</span> <span class="p">{</span>
+        <span class="p">(</span><span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">],</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">))</span>
+        <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">before_lines</span>
+        <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="ow">in</span> <span class="n">ran</span> <span class="ow">and</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span>
+    <span class="p">}</span>
+    <span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">keys</span><span class="p">):</span>
+        <span class="n">mine</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">l</span>
+            <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span>
+            <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">probe</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span> <span class="ow">and</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span> <span class="o">==</span> <span class="n">group</span>
+        <span class="p">]</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">)</span>
+        <span class="c1"># this run's own unit; the baseline's only for a group this run lacks</span>
+        <span class="n">unit_lines</span> <span class="o">=</span> <span class="n">mine</span> <span class="ow">or</span> <span class="p">[</span>
+            <span class="n">l</span>
+            <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">before_lines</span>
+            <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">probe</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span> <span class="ow">and</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span> <span class="o">==</span> <span class="n">group</span>
+        <span class="p">]</span>
         <span class="n">row</span> <span class="o">=</span> <span class="p">{</span>
             <span class="s2">"probe"</span><span class="p">:</span> <span class="n">probe</span><span class="p">,</span>
             <span class="s2">"metric"</span><span class="p">:</span> <span class="n">metric</span><span class="p">,</span>
-            <span class="s2">"unit"</span><span class="p">:</span> <span class="n">units</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span> <span class="k">if</span> <span class="n">units</span> <span class="k">else</span> <span class="s2">""</span><span class="p">,</span>
+            <span class="s2">"unit"</span><span class="p">:</span> <span class="n">unit_lines</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"unit"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span> <span class="k">if</span> <span class="n">unit_lines</span> <span class="k">else</span> <span class="s2">""</span><span class="p">,</span>
             <span class="o">**</span><span class="n">summarize</span><span class="p">(</span><span class="n">values</span><span class="p">),</span>
-            <span class="s2">"failed"</span><span class="p">:</span> <span class="n">failed</span><span class="p">,</span>
+            <span class="s2">"failed"</span><span class="p">:</span> <span class="n">failures</span><span class="p">(</span><span class="n">probe</span><span class="p">,</span> <span class="n">mine</span><span class="p">),</span>
         <span class="p">}</span>
-        <span class="n">denominator</span> <span class="o">=</span> <span class="n">_denominator</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">group</span><span class="p">:</span>
+            <span class="n">row</span><span class="p">[</span><span class="s2">"group"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">group</span><span class="p">)</span>
+        <span class="n">denominator</span> <span class="o">=</span> <span class="n">_denominator</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">denominator</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">row</span><span class="p">[</span><span class="s2">"denominator"</span><span class="p">]</span> <span class="o">=</span> <span class="n">denominator</span>
         <span class="k">if</span> <span class="n">baseline</span><span class="p">:</span>
             <span class="n">row</span><span class="p">[</span><span class="s2">"vs_baseline"</span><span class="p">]</span> <span class="o">=</span> <span class="n">compare</span><span class="p">(</span>
-                <span class="n">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">baseline</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">),</span> <span class="n">values</span>
+                <span class="n">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">baseline</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">),</span>
+                <span class="n">values</span><span class="p">,</span>
+                <span class="n">min_effect</span><span class="o">=</span><span class="n">_min_effect</span><span class="p">(</span><span class="n">min_effects</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">),</span>
             <span class="p">)</span>
-            <span class="n">before</span> <span class="o">=</span> <span class="n">_denominator</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">baseline</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">)</span>
+            <span class="n">before</span> <span class="o">=</span> <span class="n">_denominator</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">baseline</span><span class="p">,</span> <span class="n">probe</span><span class="p">,</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">)</span>
             <span class="k">if</span> <span class="n">before</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">before</span> <span class="o">!=</span> <span class="n">denominator</span><span class="p">:</span>
                 <span class="n">row</span><span class="p">[</span><span class="s2">"vs_baseline"</span><span class="p">][</span><span class="s2">"denominator_before"</span><span class="p">]</span> <span class="o">=</span> <span class="n">before</span>  <span class="c1"># not like for like</span>
         <span class="n">rows</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">row</span><span class="p">)</span>
     <span class="n">checks</span> <span class="o">=</span> <span class="p">[]</span>
     <span class="k">for</span> <span class="n">slo</span> <span class="ow">in</span> <span class="n">slos</span><span class="p">:</span>
         <span class="n">metric</span> <span class="o">=</span> <span class="n">slo</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"metric"</span><span class="p">,</span> <span class="s2">"wall_s"</span><span class="p">)</span>
-        <span class="n">values</span> <span class="o">=</span> <span class="n">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">slo</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="n">metric</span><span class="p">)</span>
-        <span class="n">check</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="nb">dict</span><span class="p">(</span><span class="n">slo</span><span class="p">),</span> <span class="o">**</span><span class="n">check_slo</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">slo</span><span class="p">)}</span>
-        <span class="n">failed</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span>
-            <span class="mi">1</span>
-            <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span>
-            <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">slo</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span>
-            <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span>
-            <span class="ow">and</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"status"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"ok"</span>
-        <span class="p">)</span>
-        <span class="k">if</span> <span class="n">failed</span><span class="p">:</span>
-            <span class="n">check</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
-                <span class="n">failed</span><span class="o">=</span><span class="n">failed</span><span class="p">,</span> <span class="n">met</span><span class="o">=</span><span class="kc">False</span>
-            <span class="p">)</span>  <span class="c1"># a failed repeat is a missed objective</span>
-        <span class="n">checks</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">check</span><span class="p">)</span>
+        <span class="n">mine</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">l</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span> <span class="k">if</span> <span class="n">l</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="o">==</span> <span class="n">slo</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">]</span> <span class="ow">and</span> <span class="n">l</span><span class="p">[</span><span class="s2">"metric"</span><span class="p">]</span> <span class="o">==</span> <span class="n">metric</span>
+        <span class="p">]</span>
+        <span class="k">if</span> <span class="n">slo</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"group"</span><span class="p">):</span>
+            <span class="n">wanted</span> <span class="o">=</span> <span class="p">[</span><span class="n">_group_key</span><span class="p">({</span><span class="s2">"context"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"group"</span><span class="p">:</span> <span class="n">slo</span><span class="p">[</span><span class="s2">"group"</span><span class="p">]}})]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">wanted</span> <span class="o">=</span> <span class="n">groups_of</span><span class="p">(</span><span class="n">slo</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="n">metric</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">wanted</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span><span class="ow">not</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">mine</span><span class="p">):</span>
+                <span class="n">wanted</span> <span class="o">=</span> <span class="p">[()]</span> <span class="o">+</span> <span class="n">wanted</span>
+        <span class="k">for</span> <span class="n">group</span> <span class="ow">in</span> <span class="n">wanted</span><span class="p">:</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="n">_values</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="n">run</span><span class="p">,</span> <span class="n">slo</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="n">metric</span><span class="p">,</span> <span class="n">group</span><span class="p">)</span>
+            <span class="n">check</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="nb">dict</span><span class="p">(</span><span class="n">slo</span><span class="p">),</span> <span class="o">**</span><span class="n">check_slo</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">slo</span><span class="p">)}</span>
+            <span class="k">if</span> <span class="n">group</span><span class="p">:</span>
+                <span class="n">check</span><span class="p">[</span><span class="s2">"group"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">group</span><span class="p">)</span>
+            <span class="n">failed</span> <span class="o">=</span> <span class="n">failures</span><span class="p">(</span><span class="n">slo</span><span class="p">[</span><span class="s2">"probe"</span><span class="p">],</span> <span class="p">[</span><span class="n">l</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">mine</span> <span class="k">if</span> <span class="n">_group_key</span><span class="p">(</span><span class="n">l</span><span class="p">)</span> <span class="o">==</span> <span class="n">group</span><span class="p">])</span>
+            <span class="k">if</span> <span class="n">failed</span><span class="p">:</span>
+                <span class="n">check</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
+                    <span class="n">failed</span><span class="o">=</span><span class="n">failed</span><span class="p">,</span> <span class="n">met</span><span class="o">=</span><span class="kc">False</span>
+                <span class="p">)</span>  <span class="c1"># a failed repeat is a missed objective</span>
+            <span class="n">checks</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">check</span><span class="p">)</span>
     <span class="n">system</span> <span class="o">=</span> <span class="n">current</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"system"</span><span class="p">)</span> <span class="k">if</span> <span class="n">current</span> <span class="k">else</span> <span class="kc">None</span>
     <span class="n">version</span> <span class="o">=</span> <span class="nb">next</span><span class="p">((</span><span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"version"</span><span class="p">)</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">current</span> <span class="k">if</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"version"</span><span class="p">)),</span> <span class="kc">None</span><span class="p">)</span>
     <span class="k">return</span> <span class="p">{</span>
@@ -1274,6 +1496,14 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">float</span><span class="p">):</span>
         <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">value</span><span class="si">:</span><span class="s2">.</span><span class="si">{</span><span class="n">digits</span><span class="si">}</span><span class="s2">g</span><span class="si">}</span><span class="s2">"</span>
     <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_label</span><span class="p">(</span><span class="n">metric</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="n">Mapping</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""``metric [k=v, ...]``, safe inside one table cell."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">group</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">metric</span>
+    <span class="n">inside</span> <span class="o">=</span> <span class="s2">", "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">k</span><span class="si">}</span><span class="s2">=</span><span class="si">{</span><span class="n">v</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">group</span><span class="o">.</span><span class="n">items</span><span class="p">()))</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">metric</span><span class="si">}</span><span class="s2"> [</span><span class="si">{</span><span class="s1">' '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">inside</span><span class="o">.</span><span class="n">split</span><span class="p">())</span><span class="si">}</span><span class="s2">]"</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"|"</span><span class="p">,</span> <span class="s2">"</span><span class="se">\\</span><span class="s2">|"</span><span class="p">)</span>
 
 
 <div class="viewcode-block" id="render_markdown">
@@ -1300,13 +1530,15 @@ window.runMermaid = runMermaid;</script>
         <span class="n">vs</span> <span class="o">=</span> <span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"vs_baseline"</span><span class="p">)</span> <span class="ow">or</span> <span class="p">{}</span>
         <span class="k">if</span> <span class="n">vs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"verdict"</span><span class="p">)</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"lower"</span><span class="p">,</span> <span class="s2">"higher"</span><span class="p">}:</span>
             <span class="n">vs_text</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">vs</span><span class="p">[</span><span class="s1">'verdict'</span><span class="p">]</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">vs</span><span class="p">[</span><span class="s1">'before'</span><span class="p">])</span><span class="si">}</span><span class="s2"> → </span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">vs</span><span class="p">[</span><span class="s1">'after'</span><span class="p">])</span><span class="si">}</span><span class="s2">)"</span>
+        <span class="k">elif</span> <span class="n">vs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"verdict"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"no meaningful change"</span><span class="p">:</span>
+            <span class="n">vs_text</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">vs</span><span class="p">[</span><span class="s1">'verdict'</span><span class="p">]</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">vs</span><span class="p">[</span><span class="s1">'detectable'</span><span class="p">]</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">vs</span><span class="p">[</span><span class="s1">'before'</span><span class="p">])</span><span class="si">}</span><span class="s2"> → </span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">vs</span><span class="p">[</span><span class="s1">'after'</span><span class="p">])</span><span class="si">}</span><span class="s2">)"</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">vs_text</span> <span class="o">=</span> <span class="n">vs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"verdict"</span><span class="p">,</span> <span class="s2">"-"</span><span class="p">)</span>
         <span class="k">if</span> <span class="s2">"denominator_before"</span> <span class="ow">in</span> <span class="n">vs</span><span class="p">:</span>
             <span class="n">vs_text</span> <span class="o">+=</span> <span class="sa">f</span><span class="s2">" (baseline denominator </span><span class="si">{</span><span class="n">vs</span><span class="p">[</span><span class="s1">'denominator_before'</span><span class="p">]</span><span class="si">}</span><span class="s2">)"</span>
         <span class="n">unit</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">" </span><span class="si">{</span><span class="n">row</span><span class="p">[</span><span class="s1">'unit'</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"unit"</span><span class="p">)</span> <span class="k">else</span> <span class="s2">""</span>
         <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"| </span><span class="si">{</span><span class="n">row</span><span class="p">[</span><span class="s1">'probe'</span><span class="p">]</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">row</span><span class="p">[</span><span class="s1">'metric'</span><span class="p">]</span><span class="si">}{</span><span class="n">unit</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'n'</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="si">}</span><span class="s2"> | "</span>
+            <span class="sa">f</span><span class="s2">"| </span><span class="si">{</span><span class="n">row</span><span class="p">[</span><span class="s1">'probe'</span><span class="p">]</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">_label</span><span class="p">(</span><span class="n">row</span><span class="p">[</span><span class="s1">'metric'</span><span class="p">],</span><span class="w"> </span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'group'</span><span class="p">))</span><span class="si">}{</span><span class="n">unit</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'n'</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="si">}</span><span class="s2"> | "</span>
             <span class="o">+</span> <span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'denominator'</span><span class="p">))</span><span class="si">}</span><span class="s2"> | "</span> <span class="k">if</span> <span class="n">has_denominator</span> <span class="k">else</span> <span class="s2">""</span><span class="p">)</span>
             <span class="o">+</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'median'</span><span class="p">))</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'p95'</span><span class="p">))</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'iqr'</span><span class="p">))</span><span class="si">}</span><span class="s2"> | "</span>
             <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">row</span><span class="p">[</span><span class="s1">'failed'</span><span class="p">]</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">vs_text</span><span class="si">}</span><span class="s2"> |"</span>
@@ -1321,7 +1553,7 @@ window.runMermaid = runMermaid;</script>
             <span class="n">bound</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"≤ </span><span class="si">{</span><span class="n">s</span><span class="p">[</span><span class="s1">'max'</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="s2">"max"</span> <span class="ow">in</span> <span class="n">s</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"≥ </span><span class="si">{</span><span class="n">s</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'min'</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
             <span class="n">met</span> <span class="o">=</span> <span class="p">{</span><span class="kc">True</span><span class="p">:</span> <span class="s2">"yes"</span><span class="p">,</span> <span class="kc">False</span><span class="p">:</span> <span class="s2">"NO"</span><span class="p">,</span> <span class="kc">None</span><span class="p">:</span> <span class="s2">"unknown"</span><span class="p">}[</span><span class="n">s</span><span class="p">[</span><span class="s2">"met"</span><span class="p">]]</span>
             <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-                <span class="sa">f</span><span class="s2">"| </span><span class="si">{</span><span class="n">s</span><span class="p">[</span><span class="s1">'probe'</span><span class="p">]</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">s</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'metric'</span><span class="p">,</span><span class="w"> </span><span class="s1">'wall_s'</span><span class="p">)</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">s</span><span class="p">[</span><span class="s1">'stat'</span><span class="p">]</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">bound</span><span class="si">}</span><span class="s2"> | "</span>
+                <span class="sa">f</span><span class="s2">"| </span><span class="si">{</span><span class="n">s</span><span class="p">[</span><span class="s1">'probe'</span><span class="p">]</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">_label</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'metric'</span><span class="p">,</span><span class="w"> </span><span class="s1">'wall_s'</span><span class="p">),</span><span class="w"> </span><span class="n">s</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'group'</span><span class="p">))</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">s</span><span class="p">[</span><span class="s1">'stat'</span><span class="p">]</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">bound</span><span class="si">}</span><span class="s2"> | "</span>
                 <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">_fmt</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'observed'</span><span class="p">))</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">s</span><span class="p">[</span><span class="s1">'n'</span><span class="p">]</span><span class="si">}</span><span class="s2"> | </span><span class="si">{</span><span class="n">met</span><span class="si">}</span><span class="s2"> |"</span>
             <span class="p">)</span>
     <span class="k">return</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">out</span><span class="p">)</span></div>

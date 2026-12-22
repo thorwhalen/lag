@@ -1,4 +1,4 @@
-> built 2026-12-21 09:50 UTC from 739b09f (master) · lag 0.0.5. Details: build_info.json
+> built 2026-12-22 07:31 UTC from 1ed328d (master) · lag 0.0.6. Details: build_info.json
 
 # index.html.md
 
@@ -171,7 +171,13 @@ python -m lag run demo.yaml          # appends to ~/.local/share/lag/measurement
 python -m lag report ~/.local/share/lag/measurements/demo.jsonl
 ```
 
-A probe that prints a JSON object as its last line reports its own metrics (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n": 50}}` with its denominator). The report gives, per probe and metric, n, median, p95 and IQR, and compares the run with the previous one: `lower` or `higher` only when a bootstrap interval of the difference excludes zero, `no detectable change` otherwise, and `insufficient data` below three values. From Python:
+A probe that prints a JSON object as its last line reports its own metrics (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n": 50}}` with its denominator). The report gives, per probe and metric, n, median, p95 and IQR, and compares the run with the previous one: `lower` or `higher` only when a bootstrap interval of the difference excludes zero, `no detectable change` otherwise, and `insufficient data` below five values a side. Three additions for real probe sets:
+
+- **Exit codes that are results.** A freshness check that exits 3 for “stale” is not broken: `ok_exit: [0, 3]` on the probe (or in `defaults`) keeps those runs and reports the code as the metric `exit`.
+- **Changes too small to matter.** `min_effects: [{metric: peak_rss_mb, min_effect: "2%"}]` in the spec (a number is absolute, a `%` string relative; add `probe:` to limit it) turns a smaller detectable change into `no meaningful change`.
+- **Grouped metrics.** Report a list, `{"score": [{"value": 0.9, "group": {"tool": "a"}}, ...]}`, and the report has one row per group. Every list entry needs a `group` (a bare list of numbers is ignored). An SLO takes a `group:` (matched exactly); without one it must hold for every group.
+
+From Python:
 
 ```python
 from lag.probe import run_spec, report, render_markdown
@@ -495,7 +501,7 @@ With no values the answer is `met: None`: not known is not met.
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
 
-### lag.compare.compare(before, after, `*`, stat='median', min_n=5, alpha=0.05, n_boot=2000, seed=0)
+### lag.compare.compare(before, after, `*`, stat='median', min_n=5, alpha=0.05, n_boot=2000, seed=0, min_effect=None)
 
 Compare two samples of one metric: did it move, which way, by how much?
 
@@ -505,6 +511,18 @@ otherwise `no detectable change`. Below `min_n` values a side it is
 `insufficient data`, with `need_n` saying how many to collect. Whether lower is
 better depends on the metric, so the verdict names the direction, not a
 judgement.
+
+`min_effect` says how large a change has to be to matter: a number is absolute
+(in the metric’s unit), a string `"5%"` is relative to the value before. A
+detectable change smaller than that gets the verdict `no meaningful change`, and
+`detectable` keeps the direction seen. A relative bound cannot be applied to a
+`before` of zero, so such a change stands.
+
+```pycon
+>>> c = compare([100, 100.1, 99.9, 100, 100], [99, 99.1, 98.9, 99, 99], min_effect='5%')
+>>> c['verdict'], c['detectable']
+('no meaningful change', 'lower')
+```
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
@@ -560,6 +578,8 @@ probes:
     kwargs: {k: 5}
 slos:
   - {probe: match, metric: wall_s, stat: p95, max: 2.0}
+min_effects:                                     # smaller changes are not news
+  - {metric: peak_rss_mb, min_effect: "2%"}
 ```
 
 Each repeat of each probe is a subprocess, timed from outside (`wall_s`) and
@@ -568,7 +588,12 @@ and the line says `killed-memory`, so a heavy probe is the first thing to die,
 never the machine. If the probe prints a JSON object as its last line of output,
 its numeric entries become metrics too (`{"hits": 40, "lookups": 50}`, or
 `{"hit_rate": {"value": 0.8, "n": 50}}`), which is how a probe reports what only
-it can see: cache hits, matches found, rows read.
+it can see: cache hits, matches found, rows read. A metric split by group (per tool,
+per version) is a list of entries, `{"score": [{"value": 0.9, "group": {"tool": "a"}},
+{"value": 0.7, "group": {"tool": "b"}}]}`; keep the number of groups small.
+
+A non-zero exit is a failure unless the probe says otherwise: with `ok_exit: [0, 3]`
+those codes are results, and the code is reported as the metric `exit`.
 
 A `call` probe runs `module:function` through `python -m lag call` in a fresh
 interpreter; the function’s own duration is reported as `call_s` (without the
@@ -602,7 +627,7 @@ to take a command and the limits and return the same small result mapping.
 |-----------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
 | [`new_run_id`](_autosummary/lag.probe.html.md#lag.probe.new_run_id)()                                       | A run id that sorts by time: `20261214T101500Z-1a2b3c`.                            |
 | [`render_markdown`](_autosummary/lag.probe.html.md#lag.probe.render_markdown)(rep)                               | A report as a Markdown table (one row per probe and metric), then the SLOs.        |
-| [`report`](_autosummary/lag.probe.html.md#lag.probe.report)(lines, \*[, run, baseline, slos])           | Summarise one run (the latest by default) and compare it with a baseline run.      |
+| [`report`](_autosummary/lag.probe.html.md#lag.probe.report)(lines, \*[, run, baseline, slos, ...])      | Summarise one run (the latest by default) and compare it with a baseline run.      |
 | [`run_probe`](_autosummary/lag.probe.html.md#lag.probe.run_probe)(probe, spec, \*, run[, version, runner]) | All repeats of one probe, as measurement lines (warm-up repeats included, marked). |
 | [`run_spec`](_autosummary/lag.probe.html.md#lag.probe.run_spec)(spec, \*[, log, probes, workers, runner]) | Run a spec's probes, append their lines to `log`, and return them.                 |
 | [`subprocess_runner`](_autosummary/lag.probe.html.md#lag.probe.subprocess_runner)(cmd, \*[, timeout_s, ...])       | Run one command, timed from outside, killed past its time or memory limit.         |
@@ -636,16 +661,24 @@ A report as a Markdown table (one row per probe and metric), then the SLOs.
 * **Return type:**
   [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
 
-### lag.probe.report(lines, `*`, run=None, baseline=None, slos=())
+### lag.probe.report(lines, `*`, run=None, baseline=None, slos=(), min_effects=())
 
 Summarise one run (the latest by default) and compare it with a baseline run.
 
 The baseline defaults to the run before. Warm-up repeats and failed
-measurements are left out of every figure and counted under `failed`.
+measurements are left out of every figure; failures are counted under `failed` (a
+failed warm-up only when the probe never got past it).
 A metric whose lines carry `n` (the denominator of a rate or a mean) shows the
 denominator as `denominator` (`"40-50"` when repeats disagree; the baseline’s is
 in `vs_baseline` when it differs), apart from `n`, the number of measurement lines.
 `compare` still weighs every line equally: it does not use the denominator.
+
+A grouped metric has one row per group (`row["group"]`), including a group the
+baseline had and this run lacks. An SLO with a `group` checks exactly that group;
+one without checks every group and is met only if each is. A failed repeat counts
+against every metric of its probe.
+`min_effects` (`{metric, probe?, min_effect}` entries) set how large a change
+must be to count; see [`compare()`](_autosummary/lag.compare.html.md#lag.compare.compare).
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
@@ -819,18 +852,16 @@ The run ids in a log, oldest first (by first appearance).
 
 # About this build
 
-This documentation was built on **2026-12-21 09:50 UTC** from commit 739b09f on branch master, for **lag 0.0.5** (from pyproject.toml).
+This documentation was built on **2026-12-22 07:31 UTC** from commit 1ed328d on branch master, for **lag 0.0.6** (from pyproject.toml).
 
-#### WARNING
-The documentation and the package may be misaligned:
-
-- The documented version (0.0.5) is behind the latest release on PyPI (0.0.6): `pip install lag` gives newer code than these docs describe.
+#### NOTE
+Nothing suggests a mismatch: the tree was clean at the commit above, and the documented version is the one on PyPI.
 
 ## Source
 
 |                     |                                          |
 |---------------------|------------------------------------------|
-| Commit              | 739b09fa5f2230c0d21aa51c18926358a424838b |
+| Commit              | 1ed328d68d8d722f361ae784b79c6d8996f67224 |
 | Branch              | master                                   |
 | Tags at this commit | none                                     |
 | Working tree        | clean                                    |
@@ -841,9 +872,9 @@ The documentation and the package may be misaligned:
 |              |                                                                               |
 |--------------|-------------------------------------------------------------------------------|
 | Repository   | thorwhalen/lag                                                                |
-| Run          | 50773630934                                                                   |
+| Run          | 51000707503                                                                   |
 | Ref          | refs/heads/master                                                             |
-| Event commit | 739b09fa5f2230c0d21aa51c18926358a424838b (in the history of the built commit) |
+| Event commit | 1ed328d68d8d722f361ae784b79c6d8996f67224 (in the history of the built commit) |
 
 ## Tools
 
@@ -868,13 +899,13 @@ The documentation and the package may be misaligned:
 
 ## Package on PyPI
 
-Latest release: 0.0.6, newer than the documented version (0.0.5).
+Latest release: 0.0.6, the same as the documented version.
 
 ## Reproduce
 
 ```bash
 git clone https://github.com/thorwhalen/lag && cd lag
-git checkout 739b09fa5f2230c0d21aa51c18926358a424838b
+git checkout 1ed328d68d8d722f361ae784b79c6d8996f67224
 pip install "epythet==0.2.26"
 epythet quickstart . --ignore tests/ scrap/ examples/
 ```

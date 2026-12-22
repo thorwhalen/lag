@@ -1,17 +1,15 @@
 # About this build
 
-This documentation was built on **2026-12-21 09:50 UTC** from commit 739b09f on branch master, for **lag 0.0.5** (from pyproject.toml).
+This documentation was built on **2026-12-22 07:31 UTC** from commit 1ed328d on branch master, for **lag 0.0.6** (from pyproject.toml).
 
-#### WARNING
-The documentation and the package may be misaligned:
-
-- The documented version (0.0.5) is behind the latest release on PyPI (0.0.6): `pip install lag` gives newer code than these docs describe.
+#### NOTE
+Nothing suggests a mismatch: the tree was clean at the commit above, and the documented version is the one on PyPI.
 
 ## Source
 
 |                     |                                          |
 |---------------------|------------------------------------------|
-| Commit              | 739b09fa5f2230c0d21aa51c18926358a424838b |
+| Commit              | 1ed328d68d8d722f361ae784b79c6d8996f67224 |
 | Branch              | master                                   |
 | Tags at this commit | none                                     |
 | Working tree        | clean                                    |
@@ -22,9 +20,9 @@ The documentation and the package may be misaligned:
 |              |                                                                               |
 |--------------|-------------------------------------------------------------------------------|
 | Repository   | thorwhalen/lag                                                                |
-| Run          | 50773630934                                                                   |
+| Run          | 51000707503                                                                   |
 | Ref          | refs/heads/master                                                             |
-| Event commit | 739b09fa5f2230c0d21aa51c18926358a424838b (in the history of the built commit) |
+| Event commit | 1ed328d68d8d722f361ae784b79c6d8996f67224 (in the history of the built commit) |
 
 ## Tools
 
@@ -49,13 +47,13 @@ The documentation and the package may be misaligned:
 
 ## Package on PyPI
 
-Latest release: 0.0.6, newer than the documented version (0.0.5).
+Latest release: 0.0.6, the same as the documented version.
 
 ## Reproduce
 
 ```bash
 git clone https://github.com/thorwhalen/lag && cd lag
-git checkout 739b09fa5f2230c0d21aa51c18926358a424838b
+git checkout 1ed328d68d8d722f361ae784b79c6d8996f67224
 pip install "epythet==0.2.26"
 epythet quickstart . --ignore tests/ scrap/ examples/
 ```

@@ -44,7 +44,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="../_static/documentation_options.js?v=282f96c0"></script>
+    <script src="../_static/documentation_options.js?v=1fd71caa"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -58,7 +58,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.5" />
+  <meta name="docsearch:version" content="0.0.6" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -389,6 +389,8 @@
 <span class="w">    </span><span class="nt">kwargs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">k</span><span class="p">:</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">}</span>
 <span class="nt">slos</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">probe</span><span class="p">:</span><span class="w"> </span><span class="nv">match</span><span class="p p-Indicator">,</span><span class="nt"> metric</span><span class="p">:</span><span class="w"> </span><span class="nv">wall_s</span><span class="p p-Indicator">,</span><span class="nt"> stat</span><span class="p">:</span><span class="w"> </span><span class="nv">p95</span><span class="p p-Indicator">,</span><span class="nt"> max</span><span class="p">:</span><span class="w"> </span><span class="nv">2.0</span><span class="p p-Indicator">}</span>
+<span class="nt">min_effects</span><span class="p">:</span><span class="w">                                     </span><span class="c1"># smaller changes are not news</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">metric</span><span class="p">:</span><span class="w"> </span><span class="nv">peak_rss_mb</span><span class="p p-Indicator">,</span><span class="nt"> min_effect</span><span class="p">:</span><span class="w"> </span><span class="s">"2%"</span><span class="p p-Indicator">}</span>
 </pre></div>
 </div>
 <p>Each repeat of each probe is a subprocess, timed from outside (<code class="docutils literal notranslate"><span class="pre">wall_s</span></code>) and
@@ -397,7 +399,11 @@ and the line says <code class="docutils literal notranslate"><span class="pre">k
 never the machine. If the probe prints a JSON object as its last line of output,
 its numeric entries become metrics too (<code class="docutils literal notranslate"><span class="pre">{&quot;hits&quot;:</span> <span class="pre">40,</span> <span class="pre">&quot;lookups&quot;:</span> <span class="pre">50}</span></code>, or
 <code class="docutils literal notranslate"><span class="pre">{&quot;hit_rate&quot;:</span> <span class="pre">{&quot;value&quot;:</span> <span class="pre">0.8,</span> <span class="pre">&quot;n&quot;:</span> <span class="pre">50}}</span></code>), which is how a probe reports what only
-it can see: cache hits, matches found, rows read.</p>
+it can see: cache hits, matches found, rows read. A metric split by group (per tool,
+per version) is a list of entries, <code class="docutils literal notranslate"><span class="pre">{&quot;score&quot;:</span> <span class="pre">[{&quot;value&quot;:</span> <span class="pre">0.9,</span> <span class="pre">&quot;group&quot;:</span> <span class="pre">{&quot;tool&quot;:</span> <span class="pre">&quot;a&quot;}},</span>
+<span class="pre">{&quot;value&quot;:</span> <span class="pre">0.7,</span> <span class="pre">&quot;group&quot;:</span> <span class="pre">{&quot;tool&quot;:</span> <span class="pre">&quot;b&quot;}}]}</span></code>; keep the number of groups small.</p>
+<p>A non-zero exit is a failure unless the probe says otherwise: with <code class="docutils literal notranslate"><span class="pre">ok_exit:</span> <span class="pre">[0,</span> <span class="pre">3]</span></code>
+those codes are results, and the code is reported as the metric <code class="docutils literal notranslate"><span class="pre">exit</span></code>.</p>
 <p>A <code class="docutils literal notranslate"><span class="pre">call</span></code> probe runs <code class="docutils literal notranslate"><span class="pre">module:function</span></code> through <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">lag</span> <span class="pre">call</span></code> in a fresh
 interpreter; the function’s own duration is reported as <code class="docutils literal notranslate"><span class="pre">call_s</span></code> (without the
 import), and a mapping it returns is reported like printed JSON.</p>
@@ -439,7 +445,7 @@ to take a command and the limits and return the same small result mapping.</p>
 <tr class="row-odd"><td><p><a class="reference internal" href="#lag.probe.render_markdown" title="lag.probe.render_markdown"><code class="xref py py-obj docutils literal notranslate"><span class="pre">render_markdown</span></code></a>(rep)</p></td>
 <td><p>A report as a Markdown table (one row per probe and metric), then the SLOs.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#lag.probe.report" title="lag.probe.report"><code class="xref py py-obj docutils literal notranslate"><span class="pre">report</span></code></a>(lines, *[, run, baseline, slos])</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#lag.probe.report" title="lag.probe.report"><code class="xref py py-obj docutils literal notranslate"><span class="pre">report</span></code></a>(lines, *[, run, baseline, slos, ...])</p></td>
 <td><p>Summarise one run (the latest by default) and compare it with a baseline run.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#lag.probe.run_probe" title="lag.probe.run_probe"><code class="xref py py-obj docutils literal notranslate"><span class="pre">run_probe</span></code></a>(probe, spec, *, run[, version, runner])</p></td>
@@ -501,14 +507,21 @@ to take a command and the limits and return the same small result mapping.</p>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="lag.probe.report">
-<span class="sig-prename descclassname"><span class="pre">lag.probe.</span></span><span class="sig-name descname"><span class="pre">report</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">lines</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">run</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">baseline</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">slos</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/lag/probe.html#report"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#lag.probe.report" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">lag.probe.</span></span><span class="sig-name descname"><span class="pre">report</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">lines</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">run</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">baseline</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">slos</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">min_effects</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/lag/probe.html#report"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#lag.probe.report" title="Link to this definition">#</a></dt>
 <dd><p>Summarise one run (the latest by default) and compare it with a baseline run.</p>
 <p>The baseline defaults to the run before. Warm-up repeats and failed
-measurements are left out of every figure and counted under <code class="docutils literal notranslate"><span class="pre">failed</span></code>.
+measurements are left out of every figure; failures are counted under <code class="docutils literal notranslate"><span class="pre">failed</span></code> (a
+failed warm-up only when the probe never got past it).
 A metric whose lines carry <code class="docutils literal notranslate"><span class="pre">n</span></code> (the denominator of a rate or a mean) shows the
 denominator as <code class="docutils literal notranslate"><span class="pre">denominator</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;40-50&quot;</span></code> when repeats disagree; the baseline’s is
 in <code class="docutils literal notranslate"><span class="pre">vs_baseline</span></code> when it differs), apart from <code class="docutils literal notranslate"><span class="pre">n</span></code>, the number of measurement lines.
 <code class="docutils literal notranslate"><span class="pre">compare</span></code> still weighs every line equally: it does not use the denominator.</p>
+<p>A grouped metric has one row per group (<code class="docutils literal notranslate"><span class="pre">row[&quot;group&quot;]</span></code>), including a group the
+baseline had and this run lacks. An SLO with a <code class="docutils literal notranslate"><span class="pre">group</span></code> checks exactly that group;
+one without checks every group and is met only if each is. A failed repeat counts
+against every metric of its probe.
+<code class="docutils literal notranslate"><span class="pre">min_effects</span></code> (<code class="docutils literal notranslate"><span class="pre">{metric,</span> <span class="pre">probe?,</span> <span class="pre">min_effect}</span></code> entries) set how large a change
+must be to count; see <a class="reference internal" href="lag.compare.html#lag.compare.compare" title="lag.compare.compare"><code class="xref py py-func docutils literal notranslate"><span class="pre">compare()</span></code></a>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code></a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></a>, <a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.Any" title="(in Python v3.15)"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></a>]</span></p>
