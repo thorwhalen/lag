@@ -324,3 +324,11 @@ def test_an_integer_too_large_for_a_float_is_dropped():
     assert _reported_metrics(json.dumps({"big": 10**400, "ok": 1})) == {
         "ok": {"value": 1}
     }
+
+
+def test_a_probe_that_never_gets_past_warmup_has_failed():
+    hung = measurement_line(
+        "d", "p", "wall_s", 9, run="r", status="timeout", context={}, warm=False
+    )
+    rep = report([hung], slos=[{"probe": "p", "max": 100}])
+    assert rep["rows"][0]["failed"] == 1 and rep["slos"][0]["met"] is False

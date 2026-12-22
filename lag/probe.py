@@ -281,7 +281,7 @@ def _reported_metrics(
             continue
         try:
             payload = json.loads(text)
-        except json.JSONDecodeError:
+        except ValueError:  # bad JSON, or a number past the digit limit
             return {}
         metrics = {}
         for key, value in payload.items():
@@ -626,7 +626,8 @@ def report(
     """Summarise one run (the latest by default) and compare it with a baseline run.
 
     The baseline defaults to the run before. Warm-up repeats and failed
-    measurements are left out of every figure and counted under ``failed``.
+    measurements are left out of every figure; failures are counted under ``failed`` (a
+    failed warm-up only when the probe never got past it).
     A metric whose lines carry ``n`` (the denominator of a rate or a mean) shows the
     denominator as ``denominator`` (``"40-50"`` when repeats disagree; the baseline's is
     in ``vs_baseline`` when it differs), apart from ``n``, the number of measurement lines.
@@ -669,17 +670,25 @@ def report(
             }
         )
 
+    #: probes with at least one measured (not warm-up) repeat in this run
+    measured = {l["probe"] for l in current if l.get("warm") is not False}
+
     def failures(probe, mine):
-        """Failed repeats: a failed one writes no reported metric, so ask its ``wall_s`` too."""
-        mine = [l for l in mine if l.get("warm") is not False]
-        own = sum(1 for l in mine if l.get("status") != "ok")
+        """Failed repeats: a failed one writes no reported metric, so ask its ``wall_s`` too.
+
+        A failed warm-up is not a sample, unless the probe never got past it.
+        """
+
+        def failed(line):
+            if probe in measured and line.get("warm") is False:
+                return False
+            return line.get("status") != "ok"
+
+        own = sum(1 for l in mine if failed(l))
         timed = sum(
             1
             for l in current
-            if l["probe"] == probe
-            and l["metric"] == "wall_s"
-            and l.get("status") != "ok"
-            and l.get("warm") is not False
+            if l["probe"] == probe and l["metric"] == "wall_s" and failed(l)
         )
         return max(own, timed)
 
