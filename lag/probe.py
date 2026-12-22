@@ -550,7 +550,8 @@ def _group_key(line) -> tuple:
 
 
 def _group_value(value) -> str:
-    """A group label as text; ``5`` and ``5.0`` name the same group."""
+    """A group label as text; ``5``, ``5.0`` and ``"5"`` name the same group, as do
+    ``None`` and ``"None"``."""
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return str(value)
@@ -593,9 +594,9 @@ def _check_slos(slos) -> list:
         for bound in bounds:
             try:
                 float(bound)  # YAML reads 1e3 as text, so numeric text is a bound too
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise ValueError(f"an SLO's bound is a number: {dict(slo)}") from None
-        if slo.get("stat", "p95") not in STATS:
+        if slo.get("stat", "p95") not in list(STATS):  # a list: unhashable is no
             raise ValueError(f"an SLO's stat is one of {sorted(STATS)}: {dict(slo)}")
         group = slo.get("group")
         if group is not None and not isinstance(group, Mapping):
@@ -690,9 +691,17 @@ def report(
         and l.get("status") == "ok"
     ]
     ran = {l["probe"] for l in current}
-    # a group seen only while warming up is no group of this run
-    grouped_or_not = [
-        l for l in current if not (l.get("warm") is False and _group_key(l))
+    succeeded = {
+        l["probe"]
+        for l in current
+        if l.get("warm") is not False and l.get("status") == "ok"
+    }
+    # a group seen only while warming up is no group of a probe that went on to work;
+    # if it never did, the warm-up's groups are all there is to show as failed
+    row_lines = [
+        l
+        for l in current
+        if not (l.get("warm") is False and _group_key(l) and l["probe"] in succeeded)
     ]
 
     def groups_of(probe, metric):
@@ -700,7 +709,7 @@ def report(
         return sorted(
             {
                 _group_key(l)
-                for l in grouped_or_not + before_lines
+                for l in row_lines + before_lines
                 if l["probe"] == probe and l["metric"] == metric and _group_key(l)
             }
         )
@@ -727,7 +736,7 @@ def report(
         )
         return max(own, timed)
 
-    keys = {(l["probe"], l["metric"], _group_key(l)) for l in grouped_or_not}
+    keys = {(l["probe"], l["metric"], _group_key(l)) for l in row_lines}
     keys |= {
         (l["probe"], l["metric"], _group_key(l))
         for l in before_lines
