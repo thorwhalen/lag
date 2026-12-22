@@ -310,13 +310,20 @@ def _grouped_entries(value: list) -> list[dict[str, Any]]:
     return list(out.values())
 
 
+def _is_finite(number) -> bool:
+    try:
+        return math.isfinite(number)
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
 def _metric_fields(entry: Any) -> dict[str, Any] | None:
     """One reported entry as ``{value, n?, unit?, group?}``; None if it has no finite number."""
     fields = entry if isinstance(entry, Mapping) else {"value": entry}
     number = fields.get("value")
     if isinstance(number, bool) or not isinstance(number, (int, float)):
         return None
-    if not math.isfinite(number):
+    if not _is_finite(number):
         return None
     out = {k: fields[k] for k in ("value", "n", "unit") if k in fields}
     count = out.get("n")
@@ -327,7 +334,7 @@ def _metric_fields(entry: Any) -> dict[str, Any] | None:
     group = fields.get("group")
     if group is not None:
         if not isinstance(group, Mapping) or not all(
-            isinstance(v, str) or (isinstance(v, (int, float)) and math.isfinite(v))
+            isinstance(v, str) or (isinstance(v, (int, float)) and _is_finite(v))
             for v in group.values()
         ):
             return None  # a number that cannot be attributed to its group is not kept
@@ -494,7 +501,8 @@ def run_spec(
         )
     for probe in selected:
         _probe_settings(probe, spec)  # refuse a bad probe before anything runs
-    _check_min_effects(spec.get("min_effects", ()))
+    _check_min_effects(spec.get("min_effects"))
+    _check_slos(spec.get("slos"))
     run, version = new_run_id(), _version(spec)
     workers = max(1, min(int(workers), MAX_WORKERS))
     lines: list[dict[str, Any]] = []
@@ -554,10 +562,26 @@ def _values(lines, run, probe, metric, group=None):
     return [l["value"] for l in _usable(lines, run, probe, metric, group)]
 
 
+def _check_slos(slos) -> list:
+    """``slos`` as a list; a ``group`` must be a mapping, or it would check the wrong lines."""
+    entries = list(slos or ())
+    for slo in entries:
+        group = slo.get("group")
+        if group is not None and not isinstance(group, Mapping):
+            raise ValueError(
+                f"an SLO's group is a mapping such as {{tool: a}}: {group!r}"
+            )
+    return entries
+
+
 def _check_min_effects(min_effects) -> list:
     """``min_effects`` as a list, each entry checked now rather than at the first comparison."""
-    entries = list(min_effects)
+    entries = list(min_effects or ())
     for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError(
+                f"min_effects is a list of min_effect entries, not {entry!r}"
+            )
         keys = set(entry)
         if not {"metric", "min_effect"} <= keys <= {"metric", "probe", "min_effect"}:
             raise ValueError(
@@ -624,7 +648,15 @@ def report(
         baseline = order[order.index(run) - 1]
     current = [l for l in lines if l.get("run") == run]
     min_effects = _check_min_effects(min_effects)
-    before_lines = [l for l in lines if baseline and l.get("run") == baseline]
+    slos = _check_slos(slos)
+    before_lines = [
+        l
+        for l in lines
+        if baseline
+        and l.get("run") == baseline
+        and l.get("warm") is not False
+        and l.get("status") == "ok"
+    ]
     ran = {l["probe"] for l in current}
 
     def groups_of(probe, metric):
@@ -639,6 +671,7 @@ def report(
 
     def failures(probe, mine):
         """Failed repeats: a failed one writes no reported metric, so ask its ``wall_s`` too."""
+        mine = [l for l in mine if l.get("warm") is not False]
         own = sum(1 for l in mine if l.get("status") != "ok")
         timed = sum(
             1
@@ -646,6 +679,7 @@ def report(
             if l["probe"] == probe
             and l["metric"] == "wall_s"
             and l.get("status") != "ok"
+            and l.get("warm") is not False
         )
         return max(own, timed)
 
@@ -663,15 +697,16 @@ def report(
             if l["probe"] == probe and l["metric"] == metric and _group_key(l) == group
         ]
         values = _values(lines, run, probe, metric, group)
-        units = {
-            l.get("unit", "")
-            for l in current + before_lines
-            if l["probe"] == probe and l["metric"] == metric
-        }
+        # this run's own unit; the baseline's only for a group this run lacks
+        unit_lines = mine or [
+            l
+            for l in before_lines
+            if l["probe"] == probe and l["metric"] == metric and _group_key(l) == group
+        ]
         row = {
             "probe": probe,
             "metric": metric,
-            "unit": units.pop() if units else "",
+            "unit": unit_lines[0].get("unit", "") if unit_lines else "",
             **summarize(values),
             "failed": failures(probe, mine),
         }

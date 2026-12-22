@@ -295,3 +295,32 @@ def test_a_bad_min_effects_entry_is_refused_before_anything_runs(entry):
 def test_a_group_that_is_not_a_mapping_does_not_break_the_report():
     line = measurement_line("d", "p", "score", 1, run="r", context={"group": "x"})
     assert report([line])["rows"][0]["n"] == 1
+
+
+def test_a_row_keeps_its_own_unit_and_a_failed_warmup_is_not_a_failure():
+    old = measurement_line("d", "p", "t", 900, run="r1", unit="ms")
+    new = measurement_line("d", "p", "t", 1.2, run="r2", unit="s")
+    warmup = measurement_line(
+        "d", "p", "wall_s", 1, run="r2", status="error", context={}, warm=False
+    )
+    rep = report([old, warmup, new], slos=[{"probe": "p", "metric": "t", "stat": "max", "max": 5}])
+    assert [r["unit"] for r in rep["rows"] if r["metric"] == "t"] == ["s"]
+    assert rep["slos"][0]["met"] is True
+
+
+@pytest.mark.parametrize(
+    "extra", [{"slos": [{"probe": "p", "group": "a"}]}, {"min_effects": ["m"]}]
+)
+def test_a_malformed_spec_entry_is_refused_before_anything_runs(extra):
+    log = []
+    with pytest.raises(ValueError):
+        run_spec({**_one("pass"), **extra}, log=log)
+    assert log == []
+
+
+def test_an_integer_too_large_for_a_float_is_dropped():
+    from lag.probe import _reported_metrics
+
+    assert _reported_metrics(json.dumps({"big": 10**400, "ok": 1})) == {
+        "ok": {"value": 1}
+    }
