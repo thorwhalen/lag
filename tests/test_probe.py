@@ -8,7 +8,7 @@ import pytest
 
 from lag.compare import compare, check_slo, mann_whitney
 from lag.probe import render_markdown, report, run_spec, subprocess_runner
-from lag.record import JsonlLog
+from lag.record import JsonlLog, measurement_line
 
 
 def _spec(tmp_path, probes, **extra):
@@ -159,3 +159,85 @@ def test_reported_denominator_must_be_a_whole_number():
     out = _reported_metrics(json.dumps({"a": {"value": 1.0, "n": "x|y"}, "b": {"value": 1.0, "n": True},
                                         "c": {"value": 1.0, "n": 0}, "d": {"value": 1.0, "n": -1}}))
     assert "n" not in out["a"] and "n" not in out["b"] and "n" not in out["d"] and out["c"]["n"] == 0
+
+
+def _one(code, **probe):
+    return {
+        "system": "demo",
+        "defaults": {"repeats": 2, "warmup": 0},
+        "probes": [{"id": "p", "cmd": [sys.executable, "-c", code], **probe}],
+    }
+
+
+def test_ok_exit_makes_an_exit_code_a_result():
+    code = 'import sys, json; print(json.dumps({"rows": 1})); sys.exit(3)'
+    lines = run_spec(_one(code, ok_exit=[0, 3]), log=[])
+    assert {l["status"] for l in lines} == {"ok"}
+    assert [l["value"] for l in lines if l["metric"] == "exit"] == [3, 3]
+    assert "rows" in {l["metric"] for l in lines}
+    other = run_spec(_one(code, ok_exit=0), log=[])
+    assert {l["status"] for l in other} == {"error"}
+    plain = run_spec(_one(code), log=[])
+    assert {l["status"] for l in plain} == {"error"}
+    assert "exit" not in {l["metric"] for l in plain}
+
+
+@pytest.mark.parametrize("bad", ["3", [], [True], [1.5]])
+def test_a_bad_ok_exit_is_refused_before_anything_runs(bad):
+    with pytest.raises(ValueError, match="ok_exit"):
+        run_spec(_one("pass", ok_exit=bad), log=[])
+
+
+def _metric(run, value, group=None, probe="p"):
+    context = {"group": group} if group else None
+    return measurement_line(
+        "d", probe, "score", value, run=run, context=context
+    )
+
+
+def test_grouped_metrics_get_a_row_each_and_slos_cover_every_group(tmp_path):
+    code = (
+        'import json; print(json.dumps({"score": ['
+        '{"value": 0.9, "group": {"tool": "a"}}, {"value": 0.2, "group": {"tool": "b|c"}},'
+        '{"value": 1, "group": "bad"}]}))'
+    )
+    lines = run_spec(_one(code), log=[])
+    slo = {"probe": "p", "metric": "score", "stat": "min", "min": 0.5}
+    rep = report(lines, slos=[slo, {**slo, "group": {"tool": "a"}}])
+    rows = [r for r in rep["rows"] if r["metric"] == "score"]
+    assert [(r["group"], r["median"]) for r in rows] == [
+        ({"tool": "a"}, 0.9),
+        ({"tool": "b|c"}, 0.2),
+    ]
+    assert [c["met"] for c in rep["slos"]] == [True, False, True]
+    md = render_markdown(rep)
+    assert "score [tool=b\\|c]" in md and "score [tool=a]" in md
+
+
+def test_groups_are_compared_with_their_own_baseline():
+    lines = [_metric("r1", v, {"t": "a"}) for v in [1.0] * 5]
+    lines += [_metric("r1", v, {"t": "b"}) for v in [9.0] * 5]
+    lines += [_metric("r2", v, {"t": "a"}) for v in [1.0] * 5]
+    lines += [_metric("r2", v, {"t": "b"}) for v in [3.0] * 5]
+    verdicts = [r["vs_baseline"]["verdict"] for r in report(lines)["rows"]]
+    assert verdicts == ["no detectable change", "lower"]
+
+
+def test_a_change_smaller_than_min_effect_is_not_meaningful():
+    lines = [_metric("r1", 569 + i / 100) for i in range(5)]
+    lines += [_metric("r2", 568 + i / 100) for i in range(5)]
+    assert report(lines)["rows"][0]["vs_baseline"]["verdict"] == "lower"
+    for effect, verdict in [("1%", "no meaningful change"), (0.5, "lower"), (2, "no meaningful change")]:
+        rep = report(lines, min_effects=[{"metric": "score", "min_effect": effect}])
+        assert rep["rows"][0]["vs_baseline"]["verdict"] == verdict, effect
+    assert "no meaningful change (lower" in render_markdown(rep)
+    # an entry naming the probe wins over the general one, in either order
+    entries = [{"metric": "score", "min_effect": 2}, {"metric": "score", "probe": "p", "min_effect": 0}]
+    for order in (entries, entries[::-1]):
+        assert report(lines, min_effects=order)["rows"][0]["vs_baseline"]["verdict"] == "lower"
+
+
+@pytest.mark.parametrize("bad", ["5", -1, True, "x%", float("nan")])
+def test_a_bad_min_effect_is_refused(bad):
+    with pytest.raises(ValueError, match="min_effect"):
+        compare([1] * 5, [2] * 5, min_effect=bad)

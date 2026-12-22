@@ -69,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rep.add_argument("log")
     p_rep.add_argument("--run")
     p_rep.add_argument("--baseline")
-    p_rep.add_argument("--spec", help="a spec whose slos to check")
+    p_rep.add_argument("--spec", help="a spec whose slos and min_effects to apply")
     p_rep.add_argument("--json", action="store_true")
 
     p_call = sub.add_parser("call", help="time one function call (used by call probes)")
@@ -86,13 +86,20 @@ def main(argv: list[str] | None = None) -> int:
         if not lines:
             raise SystemExit("no probe ran: check the spec's probes and --probe")
         rep = report(
-            list(log), run=lines[0]["run"] if lines else None, slos=spec.get("slos", ())
+            list(log),
+            run=lines[0]["run"] if lines else None,
+            slos=spec.get("slos", ()),
+            min_effects=spec.get("min_effects", ()),
         )
         print(f"{len(lines)} lines appended to {log}", file=sys.stderr)
     else:
-        slos = load_spec(args.spec).get("slos", ()) if args.spec else ()
+        spec = load_spec(args.spec) if args.spec else {}
         rep = report(
-            list(JsonlLog(args.log)), run=args.run, baseline=args.baseline, slos=slos
+            list(JsonlLog(args.log)),
+            run=args.run,
+            baseline=args.baseline,
+            slos=spec.get("slos", ()),
+            min_effects=spec.get("min_effects", ()),
         )
     print(json.dumps(rep, indent=2, default=str) if args.json else render_markdown(rep))
     return 0
