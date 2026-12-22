@@ -1,32 +1,32 @@
 {
   "schema_version": 1,
-  "built_at": "2026-12-22T07:31:56Z",
+  "built_at": "2026-12-22T21:44:09Z",
   "package": {
     "name": "lag",
-    "version": "0.0.6",
+    "version": "0.0.7",
     "display_name": "lag",
     "source": "pyproject.toml"
   },
   "git": {
     "available": true,
-    "commit": "1ed328d68d8d722f361ae784b79c6d8996f67224",
-    "short_commit": "1ed328d",
+    "commit": "4655d9734024a01811d0d378895c0cd30754f9dc",
+    "short_commit": "4655d97",
     "branch": "master",
     "tags": [],
     "dirty": false,
     "remote_url": "https://github.com/thorwhalen/lag",
-    "commit_url": "https://github.com/thorwhalen/lag/commit/1ed328d68d8d722f361ae784b79c6d8996f67224",
+    "commit_url": "https://github.com/thorwhalen/lag/commit/4655d9734024a01811d0d378895c0cd30754f9dc",
     "error": null
   },
   "ci": {
     "provider": "github",
     "repository": "thorwhalen/lag",
-    "sha": "1ed328d68d8d722f361ae784b79c6d8996f67224",
+    "sha": "4655d9734024a01811d0d378895c0cd30754f9dc",
     "sha_in_history": true,
     "ref": "refs/heads/master",
     "ref_name": "master",
-    "run_id": "51000707503",
-    "run_url": "https://github.com/thorwhalen/lag/actions/runs/51000707503",
+    "run_id": "51177362047",
+    "run_url": "https://github.com/thorwhalen/lag/actions/runs/51177362047",
     "server_url": "https://github.com"
   },
   "tools": {
@@ -60,11 +60,11 @@
   },
   "pypi": {
     "checked": true,
-    "latest": "0.0.6",
+    "latest": "0.0.7",
     "relation": "same",
     "error": null
   },
-  "reproduce": "git clone https://github.com/thorwhalen/lag && cd lag\ngit checkout 1ed328d68d8d722f361ae784b79c6d8996f67224\npip install \"epythet==0.2.26\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
+  "reproduce": "git clone https://github.com/thorwhalen/lag && cd lag\ngit checkout 4655d9734024a01811d0d378895c0cd30754f9dc\npip install \"epythet==0.2.26\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
   "warnings": [],
   "alignment": {
     "aligned": true,
