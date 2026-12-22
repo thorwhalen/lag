@@ -172,7 +172,13 @@ python -m lag run demo.yaml          # appends to ~/.local/share/lag/measurement
 python -m lag report ~/.local/share/lag/measurements/demo.jsonl
 ```
 
-A probe that prints a JSON object as its last line reports its own metrics (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n": 50}}` with its denominator). The report gives, per probe and metric, n, median, p95 and IQR, and compares the run with the previous one: `lower` or `higher` only when a bootstrap interval of the difference excludes zero, `no detectable change` otherwise, and `insufficient data` below three values. From Python:
+A probe that prints a JSON object as its last line reports its own metrics (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n": 50}}` with its denominator). The report gives, per probe and metric, n, median, p95 and IQR, and compares the run with the previous one: `lower` or `higher` only when a bootstrap interval of the difference excludes zero, `no detectable change` otherwise, and `insufficient data` below five values a side. Three additions for real probe sets:
+
+- **Exit codes that are results.** A freshness check that exits 3 for "stale" is not broken: `ok_exit: [0, 3]` on the probe (or in `defaults`) keeps those runs and reports the code as the metric `exit`.
+- **Changes too small to matter.** `min_effects: [{metric: peak_rss_mb, min_effect: "2%"}]` in the spec (a number is absolute, a `%` string relative; add `probe:` to limit it) turns a smaller detectable change into `no meaningful change`.
+- **Grouped metrics.** Report a list, `{"score": [{"value": 0.9, "group": {"tool": "a"}}, ...]}`, and the report has one row per group. Every list entry needs a `group` (a bare list of numbers is ignored). An SLO takes a `group:` (matched exactly); without one it must hold for every group.
+
+From Python:
 
 ```python
 from lag.probe import run_spec, report, render_markdown

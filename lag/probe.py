@@ -15,6 +15,8 @@ A **spec** describes one system's probes. It is a mapping (or a JSON or YAML fil
         kwargs: {k: 5}
     slos:
       - {probe: match, metric: wall_s, stat: p95, max: 2.0}
+    min_effects:                                     # smaller changes are not news
+      - {metric: peak_rss_mb, min_effect: "2%"}
 
 Each repeat of each probe is a subprocess, timed from outside (``wall_s``) and
 watched for memory (``peak_rss_mb``): when it passes ``mem_limit_mb`` it is killed
@@ -22,7 +24,12 @@ and the line says ``killed-memory``, so a heavy probe is the first thing to die,
 never the machine. If the probe prints a JSON object as its last line of output,
 its numeric entries become metrics too (``{"hits": 40, "lookups": 50}``, or
 ``{"hit_rate": {"value": 0.8, "n": 50}}``), which is how a probe reports what only
-it can see: cache hits, matches found, rows read.
+it can see: cache hits, matches found, rows read. A metric split by group (per tool,
+per version) is a list of entries, ``{"score": [{"value": 0.9, "group": {"tool": "a"}},
+{"value": 0.7, "group": {"tool": "b"}}]}``; keep the number of groups small.
+
+A non-zero exit is a failure unless the probe says otherwise: with ``ok_exit: [0, 3]``
+those codes are results, and the code is reported as the metric ``exit``.
 
 A ``call`` probe runs ``module:function`` through ``python -m lag call`` in a fresh
 interpreter; the function's own duration is reported as ``call_s`` (without the
@@ -61,10 +68,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from lag.compare import check_slo, compare, summarize
+from lag.compare import _effect_threshold, check_slo, compare, summarize
 from lag.record import JsonlLog, default_log, measurement_line, now_iso, runs
 
-DFLT_PROBE = {"repeats": 5, "warmup": 1, "timeout_s": 600.0, "mem_limit_mb": None}
+DFLT_PROBE = {
+    "repeats": 5,
+    "warmup": 1,
+    "timeout_s": 600.0,
+    "mem_limit_mb": None,
+    "ok_exit": None,
+}
 #: The most probes run at once. Heavy measurement must not starve the machine.
 MAX_WORKERS = 2
 _WATCH_S = 0.1
@@ -107,7 +120,21 @@ def _probe_settings(probe: Mapping[str, Any], spec: Mapping[str, Any]) -> dict:
         raise ValueError(
             f"probe {settings['id']!r} needs exactly one of 'cmd' or 'call'"
         )
+    _ok_exits(settings)
     return settings
+
+
+def _ok_exits(settings: Mapping[str, Any]) -> frozenset[int] | None:
+    """The exit codes that are results, not failures; None when the probe names none."""
+    codes = settings.get("ok_exit")
+    if codes is None:
+        return None
+    codes = codes if isinstance(codes, (list, tuple)) else [codes]
+    if not codes or any(isinstance(c, bool) or not isinstance(c, int) for c in codes):
+        raise ValueError(
+            f"probe {settings['id']!r}: ok_exit is an exit code or a list of them; got {settings['ok_exit']!r}"
+        )
+    return frozenset(codes)
 
 
 def _command(settings: Mapping[str, Any]) -> list[str]:
@@ -236,35 +263,84 @@ def subprocess_runner(
 RESERVED = frozenset({"wall_s", "peak_rss_mb"})
 
 
-def _reported_metrics(stdout: str) -> dict[str, dict[str, Any]]:
-    """Numeric entries of the last JSON object printed, as {metric: {value, n?, unit?}}."""
+def _reported_metrics(
+    stdout: str, *, reserved: frozenset[str] = RESERVED
+) -> dict[str, Any]:
+    """The numeric entries of the last JSON object printed: ``{metric: {value, n?, unit?, group?}}``.
+
+    A metric split by group is reported as a list of such entries, each with its own
+    ``group`` (a flat mapping of names to strings or numbers), and comes back as a list.
+
+    >>> out = _reported_metrics('{"s": [{"value": 1, "group": {"tool": "a"}}, {"value": 2}]}')
+    >>> out['s']
+    [{'value': 1, 'group': {'tool': 'a'}}]
+    """
     for text in reversed(stdout.strip().splitlines()):
         text = text.strip()
         if not (text.startswith("{") and text.endswith("}")):
             continue
         try:
             payload = json.loads(text)
-        except json.JSONDecodeError:
+        except ValueError:  # bad JSON, or a number past the digit limit
             return {}
         metrics = {}
         for key, value in payload.items():
-            fields = value if isinstance(value, Mapping) else {"value": value}
-            number = fields.get("value")
-            if isinstance(number, bool) or not isinstance(number, (int, float)):
-                continue
-            if not math.isfinite(number):
-                continue
-            name = f"reported_{key}" if key in RESERVED else key
-            metrics[name] = {
-                k: fields[k] for k in ("value", "n", "unit") if k in fields
-            }
-            count = metrics[name].get("n")
-            if "n" in metrics[name] and (
-                isinstance(count, bool) or not isinstance(count, int) or count < 0
-            ):
-                del metrics[name]["n"]  # a denominator is a whole number, 0 or more
+            name = f"reported_{key}" if key in reserved else key
+            if isinstance(value, list):
+                entries = _grouped_entries(value)
+            else:
+                entries = _metric_fields(value)
+            if entries:
+                metrics[name] = entries
         return metrics
     return {}
+
+
+def _grouped_entries(value: list) -> list[dict[str, Any]]:
+    """The entries of a list-valued metric that name a group, the first of each group only.
+
+    A bare list of numbers is not a metric split by group: taking it would turn one
+    repeat into many samples.
+    """
+    out: dict[tuple, dict[str, Any]] = {}
+    for entry in value:
+        fields = _metric_fields(entry)
+        if fields is not None and "group" in fields:
+            out.setdefault(_group_key({"context": fields}), fields)
+    return list(out.values())
+
+
+def _is_finite(number) -> bool:
+    try:
+        return math.isfinite(number)
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
+def _metric_fields(entry: Any) -> dict[str, Any] | None:
+    """One reported entry as ``{value, n?, unit?, group?}``; None if it has no finite number."""
+    fields = entry if isinstance(entry, Mapping) else {"value": entry}
+    number = fields.get("value")
+    if isinstance(number, bool) or not isinstance(number, (int, float)):
+        return None
+    if not _is_finite(number):
+        return None
+    out = {k: fields[k] for k in ("value", "n", "unit") if k in fields}
+    count = out.get("n")
+    if "n" in out and (
+        isinstance(count, bool) or not isinstance(count, int) or count < 0
+    ):
+        del out["n"]  # a denominator is a whole number, 0 or more
+    group = fields.get("group")
+    if group is not None:
+        if not isinstance(group, Mapping) or not all(
+            isinstance(v, str) or (isinstance(v, (int, float)) and _is_finite(v))
+            for v in group.values()
+        ):
+            return None  # a number that cannot be attributed to its group is not kept
+        if group:
+            out["group"] = dict(group)
+    return out
 
 
 # --------------------------------------------------------------------------- run
@@ -313,6 +389,7 @@ def run_probe(
     cwd = settings.get("cwd") or spec.get("cwd") or spec.get("_dir")
     env = {**spec.get("env", {}), **settings.get("env", {})}
     warmup, repeats = int(settings["warmup"]), int(settings["repeats"])
+    ok_exits = _ok_exits(settings)
     lines: list[dict[str, Any]] = []
     for index in range(warmup + repeats):
         result = runner(
@@ -328,7 +405,10 @@ def run_probe(
             warm=index >= warmup if warmup else None,
             version=version,
         )
-        ok = result["status"] == "ok"
+        status = result["status"]
+        if ok_exits is not None and status in {"ok", "error"}:
+            status = "ok" if result["exit"] in ok_exits else "error"
+        ok = status == "ok"
         context = {"exit": result["exit"]}
         if not ok:
             context["stderr_tail"] = result.get("stderr", "")[-400:]
@@ -339,7 +419,7 @@ def run_probe(
                 "wall_s",
                 result["wall_s"],
                 unit="s",
-                status=result["status"],
+                status=status,
                 context=context,
                 **common,
             )
@@ -351,12 +431,27 @@ def run_probe(
                 "peak_rss_mb",
                 result.get("peak_rss_mb"),
                 unit="MB",
-                status=result["status"],
+                status=status,
                 **common,
             )
         )
         if ok:
-            for metric, fields in _reported_metrics(result.get("stdout", "")).items():
+            reserved = RESERVED if ok_exits is None else RESERVED | {"exit"}
+            if ok_exits is not None:
+                lines.append(
+                    measurement_line(
+                        system, settings["id"], "exit", result["exit"], **common
+                    )
+                )
+            reported = _reported_metrics(result.get("stdout", ""), reserved=reserved)
+            for metric, fields in (
+                (name, fields)
+                for name, entry in reported.items()
+                for fields in (entry if isinstance(entry, list) else [entry])
+            ):
+                extra = (
+                    {"context": {"group": fields["group"]}} if "group" in fields else {}
+                )
                 lines.append(
                     measurement_line(
                         system,
@@ -366,6 +461,7 @@ def run_probe(
                         unit=fields.get("unit", ""),
                         n=fields.get("n"),
                         **common,
+                        **extra,
                     )
                 )
         if result["status"] in {"timeout", "killed-memory"}:
@@ -405,6 +501,8 @@ def run_spec(
         )
     for probe in selected:
         _probe_settings(probe, spec)  # refuse a bad probe before anything runs
+    _check_min_effects(spec.get("min_effects"))
+    _check_slos(spec.get("slos"))
     run, version = new_run_id(), _version(spec)
     workers = max(1, min(int(workers), MAX_WORKERS))
     lines: list[dict[str, Any]] = []
@@ -434,8 +532,19 @@ def run_spec(
 # ------------------------------------------------------------------------ report
 
 
-def _usable(lines, run, probe, metric):
-    """The measurement lines a figure is made from: ok, not warm-up, with a value."""
+def _group_key(line) -> tuple:
+    """A line's group as a sortable key; ``()`` for an ungrouped line."""
+    group = (line.get("context") or {}).get("group")
+    if not isinstance(group, Mapping):
+        return ()
+    return tuple(sorted((str(k), str(v)) for k, v in group.items()))
+
+
+def _usable(lines, run, probe, metric, group=None):
+    """The measurement lines a figure is made from: ok, not warm-up, with a value.
+
+    ``group``: a group key to keep only its lines; None keeps every group.
+    """
     return [
         l
         for l in lines
@@ -445,17 +554,61 @@ def _usable(lines, run, probe, metric):
         and l.get("status") == "ok"
         and l.get("warm") is not False
         and l.get("value") is not None
+        and (group is None or _group_key(l) == group)
     ]
 
 
-def _values(lines, run, probe, metric):
-    return [l["value"] for l in _usable(lines, run, probe, metric)]
+def _values(lines, run, probe, metric, group=None):
+    return [l["value"] for l in _usable(lines, run, probe, metric, group)]
 
 
-def _denominator(lines, run, probe, metric):
+def _check_slos(slos) -> list:
+    """``slos`` as a list; a ``group`` must be a mapping, or it would check the wrong lines."""
+    entries = list(slos or ())
+    for slo in entries:
+        group = slo.get("group")
+        if group is not None and not isinstance(group, Mapping):
+            raise ValueError(
+                f"an SLO's group is a mapping such as {{tool: a}}: {group!r}"
+            )
+    return entries
+
+
+def _check_min_effects(min_effects) -> list:
+    """``min_effects`` as a list, each entry checked now rather than at the first comparison."""
+    entries = list(min_effects or ())
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError(
+                f"min_effects is a list of min_effect entries, not {entry!r}"
+            )
+        keys = set(entry)
+        if not {"metric", "min_effect"} <= keys <= {"metric", "probe", "min_effect"}:
+            raise ValueError(
+                f"a min_effect entry takes metric, min_effect and optionally probe: {dict(entry)}"
+            )
+        _effect_threshold(entry["min_effect"])
+    return entries
+
+
+def _min_effect(min_effects, probe, metric):
+    """The ``min_effect`` for one probe and metric: an entry naming the probe wins over one that does not."""
+    found = None
+    for entry in min_effects:
+        if entry.get("metric") == metric and entry.get("probe") in (None, probe):
+            if found is None or entry.get("probe") == probe:
+                found = entry
+    return None if found is None else found["min_effect"]
+
+
+def _denominator(lines, run, probe, metric, group=None):
     """What the metric's usable lines report their value is over: ``50``, or ``"40-50"`` when
     the repeats disagree (so a changed denominator is never hidden); None when none gives one."""
-    ns = [l["n"] for l in _usable(lines, run, probe, metric) if l.get("n") is not None]
+    ns = [
+        l["n"]
+        for l in _usable(lines, run, probe, metric, group)
+        if l.get("n") is not None
+    ]
     if not ns:
         return None
     low, high = min(ns), max(ns)
@@ -468,15 +621,24 @@ def report(
     run: str | None = None,
     baseline: str | None = None,
     slos: Iterable[Mapping[str, Any]] = (),
+    min_effects: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Summarise one run (the latest by default) and compare it with a baseline run.
 
     The baseline defaults to the run before. Warm-up repeats and failed
-    measurements are left out of every figure and counted under ``failed``.
+    measurements are left out of every figure; failures are counted under ``failed`` (a
+    failed warm-up only when the probe never got past it).
     A metric whose lines carry ``n`` (the denominator of a rate or a mean) shows the
     denominator as ``denominator`` (``"40-50"`` when repeats disagree; the baseline's is
     in ``vs_baseline`` when it differs), apart from ``n``, the number of measurement lines.
     ``compare`` still weighs every line equally: it does not use the denominator.
+
+    A grouped metric has one row per group (``row["group"]``), including a group the
+    baseline had and this run lacks. An SLO with a ``group`` checks exactly that group;
+    one without checks every group and is met only if each is. A failed repeat counts
+    against every metric of its probe.
+    ``min_effects`` (``{metric, probe?, min_effect}`` entries) set how large a change
+    must be to count; see :func:`~lag.compare.compare`.
     """
     lines = list(lines)
     order = runs(lines)
@@ -486,55 +648,115 @@ def report(
     if baseline is None and run in order and order.index(run) > 0:
         baseline = order[order.index(run) - 1]
     current = [l for l in lines if l.get("run") == run]
-    keys = sorted({(l["probe"], l["metric"]) for l in current})
-    rows = []
-    for probe, metric in keys:
-        values = _values(lines, run, probe, metric)
-        units = {
-            l.get("unit", "")
-            for l in current
-            if l["probe"] == probe and l["metric"] == metric
-        }
-        failed = sum(
+    min_effects = _check_min_effects(min_effects)
+    slos = _check_slos(slos)
+    before_lines = [
+        l
+        for l in lines
+        if baseline
+        and l.get("run") == baseline
+        and l.get("warm") is not False
+        and l.get("status") == "ok"
+    ]
+    ran = {l["probe"] for l in current}
+
+    def groups_of(probe, metric):
+        """The groups this metric has now or had in the baseline, so none vanishes unseen."""
+        return sorted(
+            {
+                _group_key(l)
+                for l in current + before_lines
+                if l["probe"] == probe and l["metric"] == metric and _group_key(l)
+            }
+        )
+
+    #: probes with at least one measured (not warm-up) repeat in this run
+    measured = {l["probe"] for l in current if l.get("warm") is not False}
+
+    def failures(probe, mine):
+        """Failed repeats: a failed one writes no reported metric, so ask its ``wall_s`` too.
+
+        A failed warm-up is not a sample, unless the probe never got past it.
+        """
+
+        def failed(line):
+            if probe in measured and line.get("warm") is False:
+                return False
+            return line.get("status") != "ok"
+
+        own = sum(1 for l in mine if failed(l))
+        timed = sum(
             1
             for l in current
-            if l["probe"] == probe and l["metric"] == metric and l.get("status") != "ok"
+            if l["probe"] == probe and l["metric"] == "wall_s" and failed(l)
         )
+        return max(own, timed)
+
+    keys = {(l["probe"], l["metric"], _group_key(l)) for l in current}
+    keys |= {
+        (l["probe"], l["metric"], _group_key(l))
+        for l in before_lines
+        if l["probe"] in ran and _group_key(l)
+    }
+    rows = []
+    for probe, metric, group in sorted(keys):
+        mine = [
+            l
+            for l in current
+            if l["probe"] == probe and l["metric"] == metric and _group_key(l) == group
+        ]
+        values = _values(lines, run, probe, metric, group)
+        # this run's own unit; the baseline's only for a group this run lacks
+        unit_lines = mine or [
+            l
+            for l in before_lines
+            if l["probe"] == probe and l["metric"] == metric and _group_key(l) == group
+        ]
         row = {
             "probe": probe,
             "metric": metric,
-            "unit": units.pop() if units else "",
+            "unit": unit_lines[0].get("unit", "") if unit_lines else "",
             **summarize(values),
-            "failed": failed,
+            "failed": failures(probe, mine),
         }
-        denominator = _denominator(lines, run, probe, metric)
+        if group:
+            row["group"] = dict(group)
+        denominator = _denominator(lines, run, probe, metric, group)
         if denominator is not None:
             row["denominator"] = denominator
         if baseline:
             row["vs_baseline"] = compare(
-                _values(lines, baseline, probe, metric), values
+                _values(lines, baseline, probe, metric, group),
+                values,
+                min_effect=_min_effect(min_effects, probe, metric),
             )
-            before = _denominator(lines, baseline, probe, metric)
+            before = _denominator(lines, baseline, probe, metric, group)
             if before is not None and before != denominator:
                 row["vs_baseline"]["denominator_before"] = before  # not like for like
         rows.append(row)
     checks = []
     for slo in slos:
         metric = slo.get("metric", "wall_s")
-        values = _values(lines, run, slo["probe"], metric)
-        check = {**dict(slo), **check_slo(values, slo)}
-        failed = sum(
-            1
-            for l in current
-            if l["probe"] == slo["probe"]
-            and l["metric"] == metric
-            and l.get("status") != "ok"
-        )
-        if failed:
-            check.update(
-                failed=failed, met=False
-            )  # a failed repeat is a missed objective
-        checks.append(check)
+        mine = [
+            l for l in current if l["probe"] == slo["probe"] and l["metric"] == metric
+        ]
+        if slo.get("group"):
+            wanted = [_group_key({"context": {"group": slo["group"]}})]
+        else:
+            wanted = groups_of(slo["probe"], metric)
+            if not wanted or any(not _group_key(l) for l in mine):
+                wanted = [()] + wanted
+        for group in wanted:
+            values = _values(lines, run, slo["probe"], metric, group)
+            check = {**dict(slo), **check_slo(values, slo)}
+            if group:
+                check["group"] = dict(group)
+            failed = failures(slo["probe"], [l for l in mine if _group_key(l) == group])
+            if failed:
+                check.update(
+                    failed=failed, met=False
+                )  # a failed repeat is a missed objective
+            checks.append(check)
     system = current[0].get("system") if current else None
     version = next((l.get("version") for l in current if l.get("version")), None)
     return {
@@ -553,6 +775,14 @@ def _fmt(value, digits=3):
     if isinstance(value, float):
         return f"{value:.{digits}g}"
     return str(value)
+
+
+def _label(metric: str, group: Mapping | None) -> str:
+    """``metric [k=v, ...]``, safe inside one table cell."""
+    if not group:
+        return metric
+    inside = ", ".join(f"{k}={v}" for k, v in sorted(group.items()))
+    return f"{metric} [{' '.join(inside.split())}]".replace("|", "\\|")
 
 
 def render_markdown(rep: Mapping[str, Any]) -> str:
@@ -577,13 +807,15 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
         vs = row.get("vs_baseline") or {}
         if vs.get("verdict") in {"lower", "higher"}:
             vs_text = f"{vs['verdict']} ({_fmt(vs['before'])} → {_fmt(vs['after'])})"
+        elif vs.get("verdict") == "no meaningful change":
+            vs_text = f"{vs['verdict']} ({vs['detectable']}: {_fmt(vs['before'])} → {_fmt(vs['after'])})"
         else:
             vs_text = vs.get("verdict", "-")
         if "denominator_before" in vs:
             vs_text += f" (baseline denominator {vs['denominator_before']})"
         unit = f" {row['unit']}" if row.get("unit") else ""
         out.append(
-            f"| {row['probe']} | {row['metric']}{unit} | {row.get('n', 0)} | "
+            f"| {row['probe']} | {_label(row['metric'], row.get('group'))}{unit} | {row.get('n', 0)} | "
             + (f"{_fmt(row.get('denominator'))} | " if has_denominator else "")
             + f"{_fmt(row.get('median'))} | {_fmt(row.get('p95'))} | {_fmt(row.get('iqr'))} | "
             f"{row['failed']} | {vs_text} |"
@@ -598,7 +830,7 @@ def render_markdown(rep: Mapping[str, Any]) -> str:
             bound = f"≤ {s['max']}" if "max" in s else f"≥ {s.get('min')}"
             met = {True: "yes", False: "NO", None: "unknown"}[s["met"]]
             out.append(
-                f"| {s['probe']} {s.get('metric', 'wall_s')} | {s['stat']} | {bound} | "
+                f"| {s['probe']} {_label(s.get('metric', 'wall_s'), s.get('group'))} | {s['stat']} | {bound} | "
                 f"{_fmt(s.get('observed'))} | {s['n']} | {met} |"
             )
     return "\n".join(out)

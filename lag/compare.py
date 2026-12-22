@@ -160,6 +160,7 @@ def compare(
     alpha: float = 0.05,
     n_boot: int = 2000,
     seed: int = 0,
+    min_effect: float | str | None = None,
 ) -> dict[str, Any]:
     """Compare two samples of one metric: did it move, which way, by how much?
 
@@ -169,7 +170,18 @@ def compare(
     ``insufficient data``, with ``need_n`` saying how many to collect. Whether lower is
     better depends on the metric, so the verdict names the direction, not a
     judgement.
+
+    ``min_effect`` says how large a change has to be to matter: a number is absolute
+    (in the metric's unit), a string ``"5%"`` is relative to the value before. A
+    detectable change smaller than that gets the verdict ``no meaningful change``, and
+    ``detectable`` keeps the direction seen. A relative bound cannot be applied to a
+    ``before`` of zero, so such a change stands.
+
+    >>> c = compare([100, 100.1, 99.9, 100, 100], [99, 99.1, 98.9, 99, 99], min_effect='5%')
+    >>> c['verdict'], c['detectable']
+    ('no meaningful change', 'lower')
     """
+    threshold = None if min_effect is None else _effect_threshold(min_effect)
     before = [float(v) for v in before if v is not None]
     after = [float(v) for v in after if v is not None]
     result: dict[str, Any] = {"n_before": len(before), "n_after": len(after)}
@@ -188,6 +200,12 @@ def compare(
         verdict = "lower"
     else:
         verdict = "no detectable change"
+    if threshold is not None and verdict != "no detectable change":
+        size, relative = threshold
+        scale = abs(b_stat) if relative else 1.0
+        if scale and abs(a_stat - b_stat) < size * scale:
+            result["detectable"] = verdict
+            verdict = "no meaningful change"
     result.update(
         {
             "stat": stat,
@@ -201,6 +219,28 @@ def compare(
         }
     )
     return result
+
+
+def _effect_threshold(min_effect: float | str) -> tuple[float, bool]:
+    """``(size, is_relative)`` of a ``min_effect``: ``2.0`` is absolute, ``"5%"`` relative.
+
+    >>> _effect_threshold("5%"), _effect_threshold(2)
+    ((0.05, True), (2.0, False))
+    """
+    relative = isinstance(min_effect, str) and min_effect.strip().endswith("%")
+    try:
+        if isinstance(min_effect, bool) or (
+            isinstance(min_effect, str) and not relative
+        ):
+            raise ValueError
+        size = float(min_effect.strip()[:-1]) / 100 if relative else float(min_effect)
+    except (TypeError, ValueError):
+        size = math.nan
+    if not (math.isfinite(size) and size >= 0):
+        raise ValueError(
+            f"min_effect is a number >= 0 (absolute) or a percentage like '5%'; got {min_effect!r}"
+        )
+    return size, relative
 
 
 def check_slo(values: Sequence[float], slo: Mapping[str, Any]) -> dict[str, Any]:
