@@ -68,7 +68,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from lag.compare import _effect_threshold, check_slo, compare, summarize
+from lag.compare import STATS, _effect_threshold, check_slo, compare, summarize
 from lag.record import JsonlLog, default_log, measurement_line, now_iso, runs
 
 DFLT_PROBE = {
@@ -305,8 +305,15 @@ def _grouped_entries(value: list) -> list[dict[str, Any]]:
     out: dict[tuple, dict[str, Any]] = {}
     for entry in value:
         fields = _metric_fields(entry)
-        if fields is not None and "group" in fields:
-            out.setdefault(_group_key({"context": fields}), fields)
+        if fields is None:  # a group reported without a usable number must not vanish
+            fields = _metric_fields({**entry, "value": 0}) if isinstance(entry, Mapping) else None
+            if fields is not None:
+                fields["value"] = None
+        if fields is None or "group" not in fields:
+            continue
+        key = _group_key({"context": fields})
+        if key not in out or out[key]["value"] is None:
+            out[key] = fields
     return list(out.values())
 
 
@@ -334,7 +341,9 @@ def _metric_fields(entry: Any) -> dict[str, Any] | None:
     group = fields.get("group")
     if group is not None:
         if not isinstance(group, Mapping) or not all(
-            isinstance(v, str) or (isinstance(v, (int, float)) and _is_finite(v))
+            v is None
+            or isinstance(v, str)
+            or (isinstance(v, (int, float)) and _is_finite(v))
             for v in group.values()
         ):
             return None  # a number that cannot be attributed to its group is not kept
@@ -537,7 +546,14 @@ def _group_key(line) -> tuple:
     group = (line.get("context") or {}).get("group")
     if not isinstance(group, Mapping):
         return ()
-    return tuple(sorted((str(k), str(v)) for k, v in group.items()))
+    return tuple(sorted((str(k), _group_value(v)) for k, v in group.items()))
+
+
+def _group_value(value) -> str:
+    """A group label as text; ``5`` and ``5.0`` name the same group."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value)
 
 
 def _usable(lines, run, probe, metric, group=None):
@@ -563,9 +579,24 @@ def _values(lines, run, probe, metric, group=None):
 
 
 def _check_slos(slos) -> list:
-    """``slos`` as a list; a ``group`` must be a mapping, or it would check the wrong lines."""
+    """``slos`` as a list, each entry checked now: a bad one must not fail after the probes ran.
+
+    A ``group`` must be a mapping, or it would check the wrong lines.
+    """
     entries = list(slos or ())
     for slo in entries:
+        if not isinstance(slo, Mapping) or "probe" not in slo:
+            raise ValueError(f"an SLO is a mapping that names its probe: {slo!r}")
+        bounds = [slo[k] for k in ("max", "min") if k in slo]
+        if not bounds:
+            raise ValueError(f"an SLO needs a 'max' or a 'min' bound: {dict(slo)}")
+        for bound in bounds:
+            try:
+                float(bound)  # YAML reads 1e3 as text, so numeric text is a bound too
+            except (TypeError, ValueError):
+                raise ValueError(f"an SLO's bound is a number: {dict(slo)}") from None
+        if slo.get("stat", "p95") not in STATS:
+            raise ValueError(f"an SLO's stat is one of {sorted(STATS)}: {dict(slo)}")
         group = slo.get("group")
         if group is not None and not isinstance(group, Mapping):
             raise ValueError(
@@ -659,13 +690,17 @@ def report(
         and l.get("status") == "ok"
     ]
     ran = {l["probe"] for l in current}
+    # a group seen only while warming up is no group of this run
+    grouped_or_not = [
+        l for l in current if not (l.get("warm") is False and _group_key(l))
+    ]
 
     def groups_of(probe, metric):
         """The groups this metric has now or had in the baseline, so none vanishes unseen."""
         return sorted(
             {
                 _group_key(l)
-                for l in current + before_lines
+                for l in grouped_or_not + before_lines
                 if l["probe"] == probe and l["metric"] == metric and _group_key(l)
             }
         )
@@ -692,7 +727,7 @@ def report(
         )
         return max(own, timed)
 
-    keys = {(l["probe"], l["metric"], _group_key(l)) for l in current}
+    keys = {(l["probe"], l["metric"], _group_key(l)) for l in grouped_or_not}
     keys |= {
         (l["probe"], l["metric"], _group_key(l))
         for l in before_lines
