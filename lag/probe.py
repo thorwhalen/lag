@@ -19,9 +19,10 @@ A **spec** describes one system's probes. It is a mapping (or a JSON or YAML fil
       - {metric: peak_rss_mb, min_effect: "2%"}
 
 Each repeat of each probe is a subprocess, timed from outside (``wall_s``) and
-watched for memory (``peak_rss_mb``): when it passes ``mem_limit_mb`` it is killed
-and the line says ``killed-memory``, so a heavy probe is the first thing to die,
-never the machine. If the probe prints a JSON object as its last line of output,
+watched for memory: when it and the processes it starts together pass ``mem_limit_mb``
+they are killed and the line says ``killed-memory``, so a heavy probe is the first
+thing to die, never the machine. ``peak_rss_mb`` is the peak of the largest single
+process; with a limit, ``peak_group_rss_mb`` is the largest sum that was sampled. If the probe prints a JSON object as its last line of output,
 its numeric entries become metrics too (``{"hits": 40, "lookups": 50}``, or
 ``{"hit_rate": {"value": 0.8, "n": 50}}``), which is how a probe reports what only
 it can see: cache hits, matches found, rows read. A metric split by group (per tool,
@@ -190,10 +191,16 @@ def subprocess_runner(
     ``mem_limit_mb``; a process that exits on its own with a peak above the limit is
     also marked ``killed-memory``. A child that leaves the group (it calls ``setsid``
     or ``setpgid``, as a daemon or an interactive shell's job does) is out of reach:
-    its memory is not counted and it is not killed. The limit is on resident memory,
-    on every platform; memory that processes share is counted once for each. On Linux the peak read at exit is an
-    upper bound (it may include the launcher's own resident size). On Windows only
-    the timeout is enforced and no memory figure is taken.
+    its memory is not counted and it is not killed. Nor is anything watched after the
+    command itself exits. The limit is on resident memory, on every platform. Memory
+    that processes share is counted once for each, so give a probe whose forked
+    workers share a large block a limit that allows for it.
+
+    ``peak_rss_mb`` is the peak of the largest single process, limit or not, so runs
+    compare. ``peak_group_rss_mb`` is the largest sum seen by the watchdog; it is there
+    only with a limit, and a peak shorter than the sampling interval escapes it. On
+    Linux ``peak_rss_mb`` is an upper bound (it may include the launcher's own resident
+    size). On Windows only the timeout is enforced and no memory figure is taken.
     """
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         start = time.perf_counter()
@@ -252,8 +259,8 @@ def subprocess_runner(
         stdout = out.read().decode("utf-8", "replace")
         stderr = err.read().decode("utf-8", "replace")
     status = reason["status"]
-    peak = max(reason["peak"], _maxrss_mb(rusage)) if rusage else reason["peak"]
-    if status == "ok" and mem_limit_mb and peak > mem_limit_mb:
+    peak = _maxrss_mb(rusage) if rusage else 0.0
+    if status == "ok" and mem_limit_mb and max(peak, reason["peak"]) > mem_limit_mb:
         status = "killed-memory"
     elif status == "ok" and proc.returncode != 0:
         status = "error"
@@ -262,13 +269,14 @@ def subprocess_runner(
         "exit": proc.returncode,
         "wall_s": wall,
         "peak_rss_mb": peak,
+        "peak_group_rss_mb": reason["peak"] or None,
         "stdout": stdout,
         "stderr": stderr,
     }
 
 
 #: Metric names the runner writes itself; a probe reporting one of these gets a prefix.
-RESERVED = frozenset({"wall_s", "peak_rss_mb"})
+RESERVED = frozenset({"wall_s", "peak_rss_mb", "peak_group_rss_mb"})
 
 
 def _reported_metrics(
@@ -445,17 +453,21 @@ def run_probe(
                 **common,
             )
         )
-        lines.append(
+        memory = {"peak_rss_mb": result.get("peak_rss_mb")}
+        if result.get("peak_group_rss_mb") is not None:
+            memory["peak_group_rss_mb"] = result["peak_group_rss_mb"]
+        lines += [
             measurement_line(
                 system,
                 settings["id"],
-                "peak_rss_mb",
-                result.get("peak_rss_mb"),
+                metric,
+                value,
                 unit="MB",
                 status=status,
                 **common,
             )
-        )
+            for metric, value in memory.items()
+        ]
         if ok:
             reserved = RESERVED if ok_exits is None else RESERVED | {"exit"}
             if ok_exits is not None:
