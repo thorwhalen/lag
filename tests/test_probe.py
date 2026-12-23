@@ -50,6 +50,39 @@ def test_memory_limit_kills_first():
     assert result["wall_s"] < 3
 
 
+@pytest.mark.skipif(not hasattr(os, "wait4"), reason="memory is sampled on POSIX only")
+def test_memory_limit_counts_the_children_of_a_launcher():
+    # as with `uv run` or a shell: the first process stays small, its children hold the memory
+    hold = "import time; x = bytearray(120 * 1024 * 1024); time.sleep(15)"
+    launch = (
+        "import subprocess, sys; "
+        f"ps = [subprocess.Popen([sys.executable, '-c', {hold!r}]) for _ in range(2)]; "
+        "[p.wait() for p in ps]"
+    )
+    result = subprocess_runner(
+        [sys.executable, "-c", launch], mem_limit_mb=200, timeout_s=20
+    )
+    assert result["status"] == "killed-memory"
+    assert result["peak_group_rss_mb"] > 200 > result["peak_rss_mb"]  # no process passes it alone
+    assert result["wall_s"] < 10
+
+
+@pytest.mark.skipif(not hasattr(os, "wait4"), reason="memory is sampled on POSIX only")
+def test_a_limit_does_not_change_what_peak_rss_means(tmp_path):
+    hold = "import time; x = bytearray(60 * 1024 * 1024); time.sleep(1.5)"
+    launch = (
+        "import subprocess, sys; "
+        f"ps = [subprocess.Popen([sys.executable, '-c', {hold!r}]) for _ in range(2)]; "
+        "[p.wait() for p in ps]"
+    )
+    probe = {"cmd": [sys.executable, "-c", launch], "warmup": 0, "repeats": 1}
+    spec = _spec(tmp_path, [{"id": "free", **probe}, {"id": "limited", "mem_limit_mb": 4000, **probe}])
+    got = {(l["probe"], l["metric"]): l["value"] for l in run_spec(spec, log=[])}
+    assert got["limited", "peak_rss_mb"] == pytest.approx(got["free", "peak_rss_mb"], rel=0.2)
+    assert got["limited", "peak_group_rss_mb"] > 120
+    assert ("free", "peak_group_rss_mb") not in got
+
+
 def test_a_failed_repeat_fails_the_slo():
     log = [{"run": "r", "system": "s", "probe": "p", "metric": "wall_s", "value": 0.1, "status": "ok"}
            for _ in range(4)]
