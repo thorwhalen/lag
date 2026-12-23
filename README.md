@@ -151,7 +151,7 @@ The callback is usually meant to have some side effect like logging or storing i
 
 # Measuring a system over time: probes, measurement lines, reports
 
-`lag` also runs **probes**: commands or `module:function` calls described in a spec, each repeated with a warm-up, a timeout and a memory limit over the command and the processes it starts (the probe is killed first, never the machine). Every observation becomes one **measurement line** in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs `pip install lag[spec]`; JSON needs nothing).
+`lag` also runs **probes**: commands or `module:function` calls described in a spec, each repeated with a warm-up, a timeout and a memory limit over the command and the processes it starts, whose sampled sum is logged as `peak_group_rss_mb` (the probe is killed first, never the machine). Every observation becomes one **measurement line** in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs `pip install lag[spec]`; JSON needs nothing).
 
 ```yaml
 # demo.yaml

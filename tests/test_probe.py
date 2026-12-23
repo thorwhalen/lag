@@ -69,7 +69,7 @@ def test_memory_limit_counts_the_children_of_a_launcher():
 
 @pytest.mark.skipif(not hasattr(os, "wait4"), reason="memory is sampled on POSIX only")
 def test_a_limit_does_not_change_what_peak_rss_means(tmp_path):
-    hold = "import time; x = bytearray(60 * 1024 * 1024); time.sleep(0.6)"
+    hold = "import time; x = bytearray(60 * 1024 * 1024); time.sleep(1.5)"
     launch = (
         "import subprocess, sys; "
         f"ps = [subprocess.Popen([sys.executable, '-c', {hold!r}]) for _ in range(2)]; "

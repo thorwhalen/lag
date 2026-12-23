@@ -22,12 +22,14 @@ Each repeat of each probe is a subprocess, timed from outside (``wall_s``) and
 watched for memory: when it and the processes it starts together pass ``mem_limit_mb``
 they are killed and the line says ``killed-memory``, so a heavy probe is the first
 thing to die, never the machine. ``peak_rss_mb`` is the peak of the largest single
-process; with a limit, ``peak_group_rss_mb`` is the largest sum that was sampled. If the probe prints a JSON object as its last line of output,
-its numeric entries become metrics too (``{"hits": 40, "lookups": 50}``, or
-``{"hit_rate": {"value": 0.8, "n": 50}}``), which is how a probe reports what only
-it can see: cache hits, matches found, rows read. A metric split by group (per tool,
-per version) is a list of entries, ``{"score": [{"value": 0.9, "group": {"tool": "a"}},
-{"value": 0.7, "group": {"tool": "b"}}]}``; keep the number of groups small.
+process, among the command and the children it waited for; with a limit,
+``peak_group_rss_mb`` is the largest sum that was sampled.
+If the probe prints a JSON object as its last line of output, its numeric entries become
+metrics too (``{"hits": 40, "lookups": 50}``, or ``{"hit_rate": {"value": 0.8, "n":
+50}}``), which is how a probe reports what only it can see: cache hits, matches found,
+rows read. A metric split by group (per tool, per version) is a list of entries,
+``{"score": [{"value": 0.9, "group": {"tool": "a"}}, {"value": 0.7, "group": {"tool":
+"b"}}]}``; keep the number of groups small.
 
 A non-zero exit is a failure unless the probe says otherwise: with ``ok_exit: [0, 3]``
 those codes are results, and the code is reported as the metric ``exit``.
@@ -191,16 +193,18 @@ def subprocess_runner(
     ``mem_limit_mb``; a process that exits on its own with a peak above the limit is
     also marked ``killed-memory``. A child that leaves the group (it calls ``setsid``
     or ``setpgid``, as a daemon or an interactive shell's job does) is out of reach:
-    its memory is not counted and it is not killed. Nor is anything watched after the
+    it is not in the sampled sum and not killed (if the command waits for it, its peak
+    still counts when the command exits). Nor is anything watched after the
     command itself exits. The limit is on resident memory, on every platform. Memory
     that processes share is counted once for each, so give a probe whose forked
     workers share a large block a limit that allows for it.
 
-    ``peak_rss_mb`` is the peak of the largest single process, limit or not, so runs
-    compare. ``peak_group_rss_mb`` is the largest sum seen by the watchdog; it is there
-    only with a limit, and a peak shorter than the sampling interval escapes it. On
-    Linux ``peak_rss_mb`` is an upper bound (it may include the launcher's own resident
-    size). On Windows only the timeout is enforced and no memory figure is taken.
+    ``peak_rss_mb`` is the peak of the largest single process, among the command and the
+    children it waited for, limit or not, so runs compare. ``peak_group_rss_mb`` is the
+    largest sum seen by the watchdog. It is there only with a limit, and only when the
+    command outlives the first sample (about 0.1 s); a shorter peak escapes it. On Linux
+    ``peak_rss_mb`` is an upper bound (it may include the launcher's own resident size),
+    so it can be above the group's figure. On Windows only the timeout is enforced and no memory figure is taken.
     """
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         start = time.perf_counter()
