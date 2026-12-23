@@ -50,6 +50,23 @@ def test_memory_limit_kills_first():
     assert result["wall_s"] < 3
 
 
+@pytest.mark.skipif(not hasattr(os, "wait4"), reason="memory is sampled on POSIX only")
+def test_memory_limit_counts_the_children_of_a_launcher():
+    # as with `uv run` or a shell: the first process stays small, its children hold the memory
+    hold = "import time; x = bytearray(120 * 1024 * 1024); time.sleep(5)"
+    launch = (
+        "import subprocess, sys; "
+        f"ps = [subprocess.Popen([sys.executable, '-c', {hold!r}]) for _ in range(2)]; "
+        "[p.wait() for p in ps]"
+    )
+    result = subprocess_runner(
+        [sys.executable, "-c", launch], mem_limit_mb=200, timeout_s=20
+    )
+    assert result["status"] == "killed-memory"
+    assert result["peak_rss_mb"] > 200  # neither child passes the limit alone
+    assert result["wall_s"] < 5
+
+
 def test_a_failed_repeat_fails_the_slo():
     log = [{"run": "r", "system": "s", "probe": "p", "metric": "wall_s", "value": 0.1, "status": "ok"}
            for _ in range(4)]

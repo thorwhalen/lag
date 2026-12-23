@@ -148,16 +148,21 @@ def _command(settings: Mapping[str, Any]) -> list[str]:
 # ------------------------------------------------------------------------- runner
 
 
-def _rss_mb(pid: int) -> float | None:
-    """Resident memory of a live process in MB, from ``ps`` (macOS and Linux)."""
+def _group_rss_mb(pgid: int) -> float | None:
+    """Resident memory of a live process group in MB, from ``ps`` (macOS and Linux).
+
+    The sum over its processes, so memory they share is counted once for each.
+    """
     try:
         out = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(pid)],
+            ["ps", "-A", "-o", "pgid=,rss="],
             capture_output=True,
             text=True,
             timeout=2,
-        ).stdout.strip()
-        return int(out) / 1024 if out else None
+        ).stdout
+        rows = (line.split() for line in out.splitlines() if line.strip())
+        sizes = [int(rss) for group, rss in rows if int(group) == pgid]
+        return sum(sizes) / 1024 if sizes else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -180,10 +185,13 @@ def subprocess_runner(
 
     The wall time is stamped the moment the process is reaped (a blocking wait), so
     it carries no polling delay. A watchdog thread enforces the limits: it kills the
-    whole process group past ``timeout_s``, or when the resident memory of the
-    process (sampled with ``ps``) passes ``mem_limit_mb``; a process that exits on
-    its own with a peak above the limit is also marked ``killed-memory``. The limit
-    is on resident memory, on every platform. On Linux the peak read at exit is an
+    whole process group past ``timeout_s``, or when the resident memory of that group
+    (the command and the processes it starts, summed, sampled with ``ps``) passes
+    ``mem_limit_mb``; a process that exits on its own with a peak above the limit is
+    also marked ``killed-memory``. A child that leaves the group (it calls ``setsid``
+    or ``setpgid``, as a daemon or an interactive shell's job does) is out of reach:
+    its memory is not counted and it is not killed. The limit is on resident memory,
+    on every platform; memory that processes share is counted once for each. On Linux the peak read at exit is an
     upper bound (it may include the launcher's own resident size). On Windows only
     the timeout is enforced and no memory figure is taken.
     """
@@ -216,7 +224,7 @@ def subprocess_runner(
                 if timeout_s and elapsed > timeout_s:
                     return _kill("timeout")
                 if mem_limit_mb:
-                    rss = _rss_mb(proc.pid)
+                    rss = _group_rss_mb(proc.pid)
                     if rss:
                         reason["peak"] = max(reason["peak"], rss)
                         if rss > mem_limit_mb:
