@@ -1,4 +1,4 @@
-> built 2026-12-22 21:44 UTC from 4655d97 (master) · lag 0.0.7. Details: build_info.json
+> built 2026-12-23 11:13 UTC from 9dd50a4 (master) · lag 0.0.8. Details: build_info.json
 
 # index.html.md
 
@@ -150,7 +150,7 @@ The callback is usually meant to have some side effect like logging or storing i
 
 # Measuring a system over time: probes, measurement lines, reports
 
-`lag` also runs **probes**: commands or `module:function` calls described in a spec, each repeated with a warm-up, a timeout and a per-process memory limit (the probe is killed first, never the machine). Every observation becomes one **measurement line** in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs `pip install lag[spec]`; JSON needs nothing).
+`lag` also runs **probes**: commands or `module:function` calls described in a spec, each repeated with a warm-up, a timeout and a memory limit over the command and the processes it starts, whose sampled sum is logged as `peak_group_rss_mb` (the probe is killed first, never the machine). Every observation becomes one **measurement line** in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs `pip install lag[spec]`; JSON needs nothing).
 
 ```yaml
 # demo.yaml
@@ -583,14 +583,17 @@ min_effects:                                     # smaller changes are not news
 ```
 
 Each repeat of each probe is a subprocess, timed from outside (`wall_s`) and
-watched for memory (`peak_rss_mb`): when it passes `mem_limit_mb` it is killed
-and the line says `killed-memory`, so a heavy probe is the first thing to die,
-never the machine. If the probe prints a JSON object as its last line of output,
-its numeric entries become metrics too (`{"hits": 40, "lookups": 50}`, or
-`{"hit_rate": {"value": 0.8, "n": 50}}`), which is how a probe reports what only
-it can see: cache hits, matches found, rows read. A metric split by group (per tool,
-per version) is a list of entries, `{"score": [{"value": 0.9, "group": {"tool": "a"}},
-{"value": 0.7, "group": {"tool": "b"}}]}`; keep the number of groups small.
+watched for memory: when it and the processes it starts together pass `mem_limit_mb`
+they are killed and the line says `killed-memory`, so a heavy probe is the first
+thing to die, never the machine. `peak_rss_mb` is the peak of the largest single
+process, among the command and the children it waited for; with a limit,
+`peak_group_rss_mb` is the largest sum that was sampled.
+If the probe prints a JSON object as its last line of output, its numeric entries become
+metrics too (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n":
+50}}`), which is how a probe reports what only it can see: cache hits, matches found,
+rows read. A metric split by group (per tool, per version) is a list of entries,
+`{"score": [{"value": 0.9, "group": {"tool": "a"}}, {"value": 0.7, "group": {"tool":
+"b"}}]}`; keep the number of groups small.
 
 A non-zero exit is a failure unless the probe says otherwise: with `ok_exit: [0, 3]`
 those codes are results, and the code is reported as the metric `exit`.
@@ -636,7 +639,7 @@ to take a command and the limits and return the same small result mapping.
 
 The most probes run at once. Heavy measurement must not starve the machine.
 
-### lag.probe.RESERVED *= frozenset({'peak_rss_mb', 'wall_s'})*
+### lag.probe.RESERVED *= frozenset({'peak_group_rss_mb', 'peak_rss_mb', 'wall_s'})*
 
 Metric names the runner writes itself; a probe reporting one of these gets a prefix.
 
@@ -707,12 +710,23 @@ Run one command, timed from outside, killed past its time or memory limit.
 
 The wall time is stamped the moment the process is reaped (a blocking wait), so
 it carries no polling delay. A watchdog thread enforces the limits: it kills the
-whole process group past `timeout_s`, or when the resident memory of the
-process (sampled with `ps`) passes `mem_limit_mb`; a process that exits on
-its own with a peak above the limit is also marked `killed-memory`. The limit
-is on resident memory, on every platform. On Linux the peak read at exit is an
-upper bound (it may include the launcher’s own resident size). On Windows only
-the timeout is enforced and no memory figure is taken.
+whole process group past `timeout_s`, or when the resident memory of that group
+(the command and the processes it starts, summed, sampled with `ps`) passes
+`mem_limit_mb`; a process that exits on its own with a peak above the limit is
+also marked `killed-memory`. A child that leaves the group (it calls `setsid`
+or `setpgid`, as a daemon or an interactive shell’s job does) is out of reach:
+it is not in the sampled sum and not killed (if the command waits for it, its peak
+still counts when the command exits). Nor is anything watched after the
+command itself exits. The limit is on resident memory, on every platform. Memory
+that processes share is counted once for each, so give a probe whose forked
+workers share a large block a limit that allows for it.
+
+`peak_rss_mb` is the peak of the largest single process, among the command and the
+children it waited for, limit or not, so runs compare. `peak_group_rss_mb` is the
+largest sum seen by the watchdog. It is there only with a limit, and only when the
+command outlives the first sample (about 0.1 s); a shorter peak escapes it. On Linux
+`peak_rss_mb` is an upper bound (it may include the launcher’s own resident size),
+so it can be above the group’s figure. On Windows only the timeout is enforced and no memory figure is taken.
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]
@@ -852,16 +866,18 @@ The run ids in a log, oldest first (by first appearance).
 
 # About this build
 
-This documentation was built on **2026-12-22 21:44 UTC** from commit 4655d97 on branch master, for **lag 0.0.7** (from pyproject.toml).
+This documentation was built on **2026-12-23 11:13 UTC** from commit 9dd50a4 on branch master, for **lag 0.0.8** (from pyproject.toml).
 
-#### NOTE
-Nothing suggests a mismatch: the tree was clean at the commit above, and the documented version is the one on PyPI.
+#### WARNING
+The documentation and the package may be misaligned:
+
+- The documented version (0.0.8) is behind the latest release on PyPI (0.0.9): `pip install lag` gives newer code than these docs describe.
 
 ## Source
 
 |                     |                                          |
 |---------------------|------------------------------------------|
-| Commit              | 4655d9734024a01811d0d378895c0cd30754f9dc |
+| Commit              | 9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe |
 | Branch              | master                                   |
 | Tags at this commit | none                                     |
 | Working tree        | clean                                    |
@@ -872,9 +888,9 @@ Nothing suggests a mismatch: the tree was clean at the commit above, and the doc
 |              |                                                                               |
 |--------------|-------------------------------------------------------------------------------|
 | Repository   | thorwhalen/lag                                                                |
-| Run          | 51177362047                                                                   |
+| Run          | 51317767961                                                                   |
 | Ref          | refs/heads/master                                                             |
-| Event commit | 4655d9734024a01811d0d378895c0cd30754f9dc (in the history of the built commit) |
+| Event commit | 9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe (in the history of the built commit) |
 
 ## Tools
 
@@ -899,13 +915,13 @@ Nothing suggests a mismatch: the tree was clean at the commit above, and the doc
 
 ## Package on PyPI
 
-Latest release: 0.0.7, the same as the documented version.
+Latest release: 0.0.9, newer than the documented version (0.0.8).
 
 ## Reproduce
 
 ```bash
 git clone https://github.com/thorwhalen/lag && cd lag
-git checkout 4655d9734024a01811d0d378895c0cd30754f9dc
+git checkout 9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe
 pip install "epythet==0.2.26"
 epythet quickstart . --ignore tests/ scrap/ examples/
 ```

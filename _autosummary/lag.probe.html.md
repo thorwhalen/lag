@@ -21,14 +21,17 @@ min_effects:                                     # smaller changes are not news
 ```
 
 Each repeat of each probe is a subprocess, timed from outside (`wall_s`) and
-watched for memory (`peak_rss_mb`): when it passes `mem_limit_mb` it is killed
-and the line says `killed-memory`, so a heavy probe is the first thing to die,
-never the machine. If the probe prints a JSON object as its last line of output,
-its numeric entries become metrics too (`{"hits": 40, "lookups": 50}`, or
-`{"hit_rate": {"value": 0.8, "n": 50}}`), which is how a probe reports what only
-it can see: cache hits, matches found, rows read. A metric split by group (per tool,
-per version) is a list of entries, `{"score": [{"value": 0.9, "group": {"tool": "a"}},
-{"value": 0.7, "group": {"tool": "b"}}]}`; keep the number of groups small.
+watched for memory: when it and the processes it starts together pass `mem_limit_mb`
+they are killed and the line says `killed-memory`, so a heavy probe is the first
+thing to die, never the machine. `peak_rss_mb` is the peak of the largest single
+process, among the command and the children it waited for; with a limit,
+`peak_group_rss_mb` is the largest sum that was sampled.
+If the probe prints a JSON object as its last line of output, its numeric entries become
+metrics too (`{"hits": 40, "lookups": 50}`, or `{"hit_rate": {"value": 0.8, "n":
+50}}`), which is how a probe reports what only it can see: cache hits, matches found,
+rows read. A metric split by group (per tool, per version) is a list of entries,
+`{"score": [{"value": 0.9, "group": {"tool": "a"}}, {"value": 0.7, "group": {"tool":
+"b"}}]}`; keep the number of groups small.
 
 A non-zero exit is a failure unless the probe says otherwise: with `ok_exit: [0, 3]`
 those codes are results, and the code is reported as the metric `exit`.
@@ -74,7 +77,7 @@ to take a command and the limits and return the same small result mapping.
 
 The most probes run at once. Heavy measurement must not starve the machine.
 
-### lag.probe.RESERVED *= frozenset({'peak_rss_mb', 'wall_s'})*
+### lag.probe.RESERVED *= frozenset({'peak_group_rss_mb', 'peak_rss_mb', 'wall_s'})*
 
 Metric names the runner writes itself; a probe reporting one of these gets a prefix.
 
@@ -145,12 +148,23 @@ Run one command, timed from outside, killed past its time or memory limit.
 
 The wall time is stamped the moment the process is reaped (a blocking wait), so
 it carries no polling delay. A watchdog thread enforces the limits: it kills the
-whole process group past `timeout_s`, or when the resident memory of the
-process (sampled with `ps`) passes `mem_limit_mb`; a process that exits on
-its own with a peak above the limit is also marked `killed-memory`. The limit
-is on resident memory, on every platform. On Linux the peak read at exit is an
-upper bound (it may include the launcher’s own resident size). On Windows only
-the timeout is enforced and no memory figure is taken.
+whole process group past `timeout_s`, or when the resident memory of that group
+(the command and the processes it starts, summed, sampled with `ps`) passes
+`mem_limit_mb`; a process that exits on its own with a peak above the limit is
+also marked `killed-memory`. A child that leaves the group (it calls `setsid`
+or `setpgid`, as a daemon or an interactive shell’s job does) is out of reach:
+it is not in the sampled sum and not killed (if the command waits for it, its peak
+still counts when the command exits). Nor is anything watched after the
+command itself exits. The limit is on resident memory, on every platform. Memory
+that processes share is counted once for each, so give a probe whose forked
+workers share a large block a limit that allows for it.
+
+`peak_rss_mb` is the peak of the largest single process, among the command and the
+children it waited for, limit or not, so runs compare. `peak_group_rss_mb` is the
+largest sum seen by the watchdog. It is there only with a limit, and only when the
+command outlives the first sample (about 0.1 s); a shorter peak escapes it. On Linux
+`peak_rss_mb` is an upper bound (it may include the launcher’s own resident size),
+so it can be above the group’s figure. On Windows only the timeout is enforced and no memory figure is taken.
 
 * **Return type:**
   [`dict`](https://docs.python.org/3/builtins/stdtypes.html#dict)[[`str`](https://docs.python.org/3/builtins/stdtypes.html#str), [`Any`](https://docs.python.org/3/library/typing.html#typing.Any)]

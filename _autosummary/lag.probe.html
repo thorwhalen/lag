@@ -44,7 +44,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="../_static/documentation_options.js?v=bbaf98b3"></script>
+    <script src="../_static/documentation_options.js?v=53b53b71"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -58,7 +58,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.7" />
+  <meta name="docsearch:version" content="0.0.8" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -394,14 +394,17 @@
 </pre></div>
 </div>
 <p>Each repeat of each probe is a subprocess, timed from outside (<code class="docutils literal notranslate"><span class="pre">wall_s</span></code>) and
-watched for memory (<code class="docutils literal notranslate"><span class="pre">peak_rss_mb</span></code>): when it passes <code class="docutils literal notranslate"><span class="pre">mem_limit_mb</span></code> it is killed
-and the line says <code class="docutils literal notranslate"><span class="pre">killed-memory</span></code>, so a heavy probe is the first thing to die,
-never the machine. If the probe prints a JSON object as its last line of output,
-its numeric entries become metrics too (<code class="docutils literal notranslate"><span class="pre">{&quot;hits&quot;:</span> <span class="pre">40,</span> <span class="pre">&quot;lookups&quot;:</span> <span class="pre">50}</span></code>, or
-<code class="docutils literal notranslate"><span class="pre">{&quot;hit_rate&quot;:</span> <span class="pre">{&quot;value&quot;:</span> <span class="pre">0.8,</span> <span class="pre">&quot;n&quot;:</span> <span class="pre">50}}</span></code>), which is how a probe reports what only
-it can see: cache hits, matches found, rows read. A metric split by group (per tool,
-per version) is a list of entries, <code class="docutils literal notranslate"><span class="pre">{&quot;score&quot;:</span> <span class="pre">[{&quot;value&quot;:</span> <span class="pre">0.9,</span> <span class="pre">&quot;group&quot;:</span> <span class="pre">{&quot;tool&quot;:</span> <span class="pre">&quot;a&quot;}},</span>
-<span class="pre">{&quot;value&quot;:</span> <span class="pre">0.7,</span> <span class="pre">&quot;group&quot;:</span> <span class="pre">{&quot;tool&quot;:</span> <span class="pre">&quot;b&quot;}}]}</span></code>; keep the number of groups small.</p>
+watched for memory: when it and the processes it starts together pass <code class="docutils literal notranslate"><span class="pre">mem_limit_mb</span></code>
+they are killed and the line says <code class="docutils literal notranslate"><span class="pre">killed-memory</span></code>, so a heavy probe is the first
+thing to die, never the machine. <code class="docutils literal notranslate"><span class="pre">peak_rss_mb</span></code> is the peak of the largest single
+process, among the command and the children it waited for; with a limit,
+<code class="docutils literal notranslate"><span class="pre">peak_group_rss_mb</span></code> is the largest sum that was sampled.
+If the probe prints a JSON object as its last line of output, its numeric entries become
+metrics too (<code class="docutils literal notranslate"><span class="pre">{&quot;hits&quot;:</span> <span class="pre">40,</span> <span class="pre">&quot;lookups&quot;:</span> <span class="pre">50}</span></code>, or <code class="docutils literal notranslate"><span class="pre">{&quot;hit_rate&quot;:</span> <span class="pre">{&quot;value&quot;:</span> <span class="pre">0.8,</span> <span class="pre">&quot;n&quot;:</span>
+<span class="pre">50}}</span></code>), which is how a probe reports what only it can see: cache hits, matches found,
+rows read. A metric split by group (per tool, per version) is a list of entries,
+<code class="docutils literal notranslate"><span class="pre">{&quot;score&quot;:</span> <span class="pre">[{&quot;value&quot;:</span> <span class="pre">0.9,</span> <span class="pre">&quot;group&quot;:</span> <span class="pre">{&quot;tool&quot;:</span> <span class="pre">&quot;a&quot;}},</span> <span class="pre">{&quot;value&quot;:</span> <span class="pre">0.7,</span> <span class="pre">&quot;group&quot;:</span> <span class="pre">{&quot;tool&quot;:</span>
+<span class="pre">&quot;b&quot;}}]}</span></code>; keep the number of groups small.</p>
 <p>A non-zero exit is a failure unless the probe says otherwise: with <code class="docutils literal notranslate"><span class="pre">ok_exit:</span> <span class="pre">[0,</span> <span class="pre">3]</span></code>
 those codes are results, and the code is reported as the metric <code class="docutils literal notranslate"><span class="pre">exit</span></code>.</p>
 <p>A <code class="docutils literal notranslate"><span class="pre">call</span></code> probe runs <code class="docutils literal notranslate"><span class="pre">module:function</span></code> through <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">lag</span> <span class="pre">call</span></code> in a fresh
@@ -468,7 +471,7 @@ to take a command and the limits and return the same small result mapping.</p>
 
 <dl class="py data">
 <dt class="sig sig-object py" id="lag.probe.RESERVED">
-<span class="sig-prename descclassname"><span class="pre">lag.probe.</span></span><span class="sig-name descname"><span class="pre">RESERVED</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">frozenset({'peak_rss_mb',</span> <span class="pre">'wall_s'})</span></span><a class="headerlink" href="#lag.probe.RESERVED" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">lag.probe.</span></span><span class="sig-name descname"><span class="pre">RESERVED</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">frozenset({'peak_group_rss_mb',</span> <span class="pre">'peak_rss_mb',</span> <span class="pre">'wall_s'})</span></span><a class="headerlink" href="#lag.probe.RESERVED" title="Link to this definition">#</a></dt>
 <dd><p>Metric names the runner writes itself; a probe reporting one of these gets a prefix.</p>
 </dd></dl>
 
@@ -560,12 +563,22 @@ probes at once, at most <a class="reference internal" href="#lag.probe.MAX_WORKE
 <dd><p>Run one command, timed from outside, killed past its time or memory limit.</p>
 <p>The wall time is stamped the moment the process is reaped (a blocking wait), so
 it carries no polling delay. A watchdog thread enforces the limits: it kills the
-whole process group past <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>, or when the resident memory of the
-process (sampled with <code class="docutils literal notranslate"><span class="pre">ps</span></code>) passes <code class="docutils literal notranslate"><span class="pre">mem_limit_mb</span></code>; a process that exits on
-its own with a peak above the limit is also marked <code class="docutils literal notranslate"><span class="pre">killed-memory</span></code>. The limit
-is on resident memory, on every platform. On Linux the peak read at exit is an
-upper bound (it may include the launcher’s own resident size). On Windows only
-the timeout is enforced and no memory figure is taken.</p>
+whole process group past <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>, or when the resident memory of that group
+(the command and the processes it starts, summed, sampled with <code class="docutils literal notranslate"><span class="pre">ps</span></code>) passes
+<code class="docutils literal notranslate"><span class="pre">mem_limit_mb</span></code>; a process that exits on its own with a peak above the limit is
+also marked <code class="docutils literal notranslate"><span class="pre">killed-memory</span></code>. A child that leaves the group (it calls <code class="docutils literal notranslate"><span class="pre">setsid</span></code>
+or <code class="docutils literal notranslate"><span class="pre">setpgid</span></code>, as a daemon or an interactive shell’s job does) is out of reach:
+it is not in the sampled sum and not killed (if the command waits for it, its peak
+still counts when the command exits). Nor is anything watched after the
+command itself exits. The limit is on resident memory, on every platform. Memory
+that processes share is counted once for each, so give a probe whose forked
+workers share a large block a limit that allows for it.</p>
+<p><code class="docutils literal notranslate"><span class="pre">peak_rss_mb</span></code> is the peak of the largest single process, among the command and the
+children it waited for, limit or not, so runs compare. <code class="docutils literal notranslate"><span class="pre">peak_group_rss_mb</span></code> is the
+largest sum seen by the watchdog. It is there only with a limit, and only when the
+command outlives the first sample (about 0.1 s); a shorter peak escapes it. On Linux
+<code class="docutils literal notranslate"><span class="pre">peak_rss_mb</span></code> is an upper bound (it may include the launcher’s own resident size),
+so it can be above the group’s figure. On Windows only the timeout is enforced and no memory figure is taken.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code></a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></a>, <a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.Any" title="(in Python v3.15)"><code class="xref py py-data docutils literal notranslate"><span class="pre">Any</span></code></a>]</span></p>

@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="../../_static/documentation_options.js?v=bbaf98b3"></script>
+    <script src="../../_static/documentation_options.js?v=53b53b71"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -411,7 +411,7 @@ window.runMermaid = runMermaid;</script>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.7" />
+  <meta name="docsearch:version" content="0.0.8" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -722,14 +722,17 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">      - {metric: peak_rss_mb, min_effect: "2%"}</span>
 
 <span class="sd">Each repeat of each probe is a subprocess, timed from outside (``wall_s``) and</span>
-<span class="sd">watched for memory (``peak_rss_mb``): when it passes ``mem_limit_mb`` it is killed</span>
-<span class="sd">and the line says ``killed-memory``, so a heavy probe is the first thing to die,</span>
-<span class="sd">never the machine. If the probe prints a JSON object as its last line of output,</span>
-<span class="sd">its numeric entries become metrics too (``{"hits": 40, "lookups": 50}``, or</span>
-<span class="sd">``{"hit_rate": {"value": 0.8, "n": 50}}``), which is how a probe reports what only</span>
-<span class="sd">it can see: cache hits, matches found, rows read. A metric split by group (per tool,</span>
-<span class="sd">per version) is a list of entries, ``{"score": [{"value": 0.9, "group": {"tool": "a"}},</span>
-<span class="sd">{"value": 0.7, "group": {"tool": "b"}}]}``; keep the number of groups small.</span>
+<span class="sd">watched for memory: when it and the processes it starts together pass ``mem_limit_mb``</span>
+<span class="sd">they are killed and the line says ``killed-memory``, so a heavy probe is the first</span>
+<span class="sd">thing to die, never the machine. ``peak_rss_mb`` is the peak of the largest single</span>
+<span class="sd">process, among the command and the children it waited for; with a limit,</span>
+<span class="sd">``peak_group_rss_mb`` is the largest sum that was sampled.</span>
+<span class="sd">If the probe prints a JSON object as its last line of output, its numeric entries become</span>
+<span class="sd">metrics too (``{"hits": 40, "lookups": 50}``, or ``{"hit_rate": {"value": 0.8, "n":</span>
+<span class="sd">50}}``), which is how a probe reports what only it can see: cache hits, matches found,</span>
+<span class="sd">rows read. A metric split by group (per tool, per version) is a list of entries,</span>
+<span class="sd">``{"score": [{"value": 0.9, "group": {"tool": "a"}}, {"value": 0.7, "group": {"tool":</span>
+<span class="sd">"b"}}]}``; keep the number of groups small.</span>
 
 <span class="sd">A non-zero exit is a failure unless the probe says otherwise: with ``ok_exit: [0, 3]``</span>
 <span class="sd">those codes are results, and the code is reported as the metric ``exit``.</span>
@@ -854,16 +857,21 @@ window.runMermaid = runMermaid;</script>
 <span class="c1"># ------------------------------------------------------------------------- runner</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_rss_mb</span><span class="p">(</span><span class="n">pid</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Resident memory of a live process in MB, from ``ps`` (macOS and Linux)."""</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_group_rss_mb</span><span class="p">(</span><span class="n">pgid</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Resident memory of a live process group in MB, from ``ps`` (macOS and Linux).</span>
+
+<span class="sd">    The sum over its processes, so memory they share is counted once for each.</span>
+<span class="sd">    """</span>
     <span class="k">try</span><span class="p">:</span>
         <span class="n">out</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
-            <span class="p">[</span><span class="s2">"ps"</span><span class="p">,</span> <span class="s2">"-o"</span><span class="p">,</span> <span class="s2">"rss="</span><span class="p">,</span> <span class="s2">"-p"</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">pid</span><span class="p">)],</span>
+            <span class="p">[</span><span class="s2">"ps"</span><span class="p">,</span> <span class="s2">"-A"</span><span class="p">,</span> <span class="s2">"-o"</span><span class="p">,</span> <span class="s2">"pgid=,rss="</span><span class="p">],</span>
             <span class="n">capture_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
             <span class="n">text</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
             <span class="n">timeout</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
-        <span class="p">)</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
-        <span class="k">return</span> <span class="nb">int</span><span class="p">(</span><span class="n">out</span><span class="p">)</span> <span class="o">/</span> <span class="mi">1024</span> <span class="k">if</span> <span class="n">out</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="p">)</span><span class="o">.</span><span class="n">stdout</span>
+        <span class="n">rows</span> <span class="o">=</span> <span class="p">(</span><span class="n">line</span><span class="o">.</span><span class="n">split</span><span class="p">()</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">out</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="k">if</span> <span class="n">line</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span>
+        <span class="n">sizes</span> <span class="o">=</span> <span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">rss</span><span class="p">)</span> <span class="k">for</span> <span class="n">group</span><span class="p">,</span> <span class="n">rss</span> <span class="ow">in</span> <span class="n">rows</span> <span class="k">if</span> <span class="nb">int</span><span class="p">(</span><span class="n">group</span><span class="p">)</span> <span class="o">==</span> <span class="n">pgid</span><span class="p">]</span>
+        <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span><span class="n">sizes</span><span class="p">)</span> <span class="o">/</span> <span class="mi">1024</span> <span class="k">if</span> <span class="n">sizes</span> <span class="k">else</span> <span class="kc">None</span>
     <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">,</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">SubprocessError</span><span class="p">):</span>
         <span class="k">return</span> <span class="kc">None</span>
 
@@ -888,12 +896,23 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    The wall time is stamped the moment the process is reaped (a blocking wait), so</span>
 <span class="sd">    it carries no polling delay. A watchdog thread enforces the limits: it kills the</span>
-<span class="sd">    whole process group past ``timeout_s``, or when the resident memory of the</span>
-<span class="sd">    process (sampled with ``ps``) passes ``mem_limit_mb``; a process that exits on</span>
-<span class="sd">    its own with a peak above the limit is also marked ``killed-memory``. The limit</span>
-<span class="sd">    is on resident memory, on every platform. On Linux the peak read at exit is an</span>
-<span class="sd">    upper bound (it may include the launcher's own resident size). On Windows only</span>
-<span class="sd">    the timeout is enforced and no memory figure is taken.</span>
+<span class="sd">    whole process group past ``timeout_s``, or when the resident memory of that group</span>
+<span class="sd">    (the command and the processes it starts, summed, sampled with ``ps``) passes</span>
+<span class="sd">    ``mem_limit_mb``; a process that exits on its own with a peak above the limit is</span>
+<span class="sd">    also marked ``killed-memory``. A child that leaves the group (it calls ``setsid``</span>
+<span class="sd">    or ``setpgid``, as a daemon or an interactive shell's job does) is out of reach:</span>
+<span class="sd">    it is not in the sampled sum and not killed (if the command waits for it, its peak</span>
+<span class="sd">    still counts when the command exits). Nor is anything watched after the</span>
+<span class="sd">    command itself exits. The limit is on resident memory, on every platform. Memory</span>
+<span class="sd">    that processes share is counted once for each, so give a probe whose forked</span>
+<span class="sd">    workers share a large block a limit that allows for it.</span>
+
+<span class="sd">    ``peak_rss_mb`` is the peak of the largest single process, among the command and the</span>
+<span class="sd">    children it waited for, limit or not, so runs compare. ``peak_group_rss_mb`` is the</span>
+<span class="sd">    largest sum seen by the watchdog. It is there only with a limit, and only when the</span>
+<span class="sd">    command outlives the first sample (about 0.1 s); a shorter peak escapes it. On Linux</span>
+<span class="sd">    ``peak_rss_mb`` is an upper bound (it may include the launcher's own resident size),</span>
+<span class="sd">    so it can be above the group's figure. On Windows only the timeout is enforced and no memory figure is taken.</span>
 <span class="sd">    """</span>
     <span class="k">with</span> <span class="n">tempfile</span><span class="o">.</span><span class="n">TemporaryFile</span><span class="p">()</span> <span class="k">as</span> <span class="n">out</span><span class="p">,</span> <span class="n">tempfile</span><span class="o">.</span><span class="n">TemporaryFile</span><span class="p">()</span> <span class="k">as</span> <span class="n">err</span><span class="p">:</span>
         <span class="n">start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
@@ -924,7 +943,7 @@ window.runMermaid = runMermaid;</script>
                 <span class="k">if</span> <span class="n">timeout_s</span> <span class="ow">and</span> <span class="n">elapsed</span> <span class="o">&gt;</span> <span class="n">timeout_s</span><span class="p">:</span>
                     <span class="k">return</span> <span class="n">_kill</span><span class="p">(</span><span class="s2">"timeout"</span><span class="p">)</span>
                 <span class="k">if</span> <span class="n">mem_limit_mb</span><span class="p">:</span>
-                    <span class="n">rss</span> <span class="o">=</span> <span class="n">_rss_mb</span><span class="p">(</span><span class="n">proc</span><span class="o">.</span><span class="n">pid</span><span class="p">)</span>
+                    <span class="n">rss</span> <span class="o">=</span> <span class="n">_group_rss_mb</span><span class="p">(</span><span class="n">proc</span><span class="o">.</span><span class="n">pid</span><span class="p">)</span>
                     <span class="k">if</span> <span class="n">rss</span><span class="p">:</span>
                         <span class="n">reason</span><span class="p">[</span><span class="s2">"peak"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">reason</span><span class="p">[</span><span class="s2">"peak"</span><span class="p">],</span> <span class="n">rss</span><span class="p">)</span>
                         <span class="k">if</span> <span class="n">rss</span> <span class="o">&gt;</span> <span class="n">mem_limit_mb</span><span class="p">:</span>
@@ -952,8 +971,8 @@ window.runMermaid = runMermaid;</script>
         <span class="n">stdout</span> <span class="o">=</span> <span class="n">out</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">,</span> <span class="s2">"replace"</span><span class="p">)</span>
         <span class="n">stderr</span> <span class="o">=</span> <span class="n">err</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">,</span> <span class="s2">"replace"</span><span class="p">)</span>
     <span class="n">status</span> <span class="o">=</span> <span class="n">reason</span><span class="p">[</span><span class="s2">"status"</span><span class="p">]</span>
-    <span class="n">peak</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">reason</span><span class="p">[</span><span class="s2">"peak"</span><span class="p">],</span> <span class="n">_maxrss_mb</span><span class="p">(</span><span class="n">rusage</span><span class="p">))</span> <span class="k">if</span> <span class="n">rusage</span> <span class="k">else</span> <span class="n">reason</span><span class="p">[</span><span class="s2">"peak"</span><span class="p">]</span>
-    <span class="k">if</span> <span class="n">status</span> <span class="o">==</span> <span class="s2">"ok"</span> <span class="ow">and</span> <span class="n">mem_limit_mb</span> <span class="ow">and</span> <span class="n">peak</span> <span class="o">&gt;</span> <span class="n">mem_limit_mb</span><span class="p">:</span>
+    <span class="n">peak</span> <span class="o">=</span> <span class="n">_maxrss_mb</span><span class="p">(</span><span class="n">rusage</span><span class="p">)</span> <span class="k">if</span> <span class="n">rusage</span> <span class="k">else</span> <span class="mf">0.0</span>
+    <span class="k">if</span> <span class="n">status</span> <span class="o">==</span> <span class="s2">"ok"</span> <span class="ow">and</span> <span class="n">mem_limit_mb</span> <span class="ow">and</span> <span class="nb">max</span><span class="p">(</span><span class="n">peak</span><span class="p">,</span> <span class="n">reason</span><span class="p">[</span><span class="s2">"peak"</span><span class="p">])</span> <span class="o">&gt;</span> <span class="n">mem_limit_mb</span><span class="p">:</span>
         <span class="n">status</span> <span class="o">=</span> <span class="s2">"killed-memory"</span>
     <span class="k">elif</span> <span class="n">status</span> <span class="o">==</span> <span class="s2">"ok"</span> <span class="ow">and</span> <span class="n">proc</span><span class="o">.</span><span class="n">returncode</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
         <span class="n">status</span> <span class="o">=</span> <span class="s2">"error"</span>
@@ -962,6 +981,7 @@ window.runMermaid = runMermaid;</script>
         <span class="s2">"exit"</span><span class="p">:</span> <span class="n">proc</span><span class="o">.</span><span class="n">returncode</span><span class="p">,</span>
         <span class="s2">"wall_s"</span><span class="p">:</span> <span class="n">wall</span><span class="p">,</span>
         <span class="s2">"peak_rss_mb"</span><span class="p">:</span> <span class="n">peak</span><span class="p">,</span>
+        <span class="s2">"peak_group_rss_mb"</span><span class="p">:</span> <span class="n">reason</span><span class="p">[</span><span class="s2">"peak"</span><span class="p">]</span> <span class="ow">or</span> <span class="kc">None</span><span class="p">,</span>
         <span class="s2">"stdout"</span><span class="p">:</span> <span class="n">stdout</span><span class="p">,</span>
         <span class="s2">"stderr"</span><span class="p">:</span> <span class="n">stderr</span><span class="p">,</span>
     <span class="p">}</span></div>
@@ -969,7 +989,7 @@ window.runMermaid = runMermaid;</script>
 
 
 <span class="c1">#: Metric names the runner writes itself; a probe reporting one of these gets a prefix.</span>
-<span class="n">RESERVED</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"wall_s"</span><span class="p">,</span> <span class="s2">"peak_rss_mb"</span><span class="p">})</span>
+<span class="n">RESERVED</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"wall_s"</span><span class="p">,</span> <span class="s2">"peak_rss_mb"</span><span class="p">,</span> <span class="s2">"peak_group_rss_mb"</span><span class="p">})</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_reported_metrics</span><span class="p">(</span>
@@ -1015,7 +1035,11 @@ window.runMermaid = runMermaid;</script>
     <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
         <span class="n">fields</span> <span class="o">=</span> <span class="n">_metric_fields</span><span class="p">(</span><span class="n">entry</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">fields</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>  <span class="c1"># a group reported without a usable number must not vanish</span>
-            <span class="n">fields</span> <span class="o">=</span> <span class="n">_metric_fields</span><span class="p">({</span><span class="o">**</span><span class="n">entry</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="mi">0</span><span class="p">})</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">entry</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span>
+            <span class="n">fields</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">_metric_fields</span><span class="p">({</span><span class="o">**</span><span class="n">entry</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="mi">0</span><span class="p">})</span>
+                <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">entry</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">)</span>
+                <span class="k">else</span> <span class="kc">None</span>
+            <span class="p">)</span>
             <span class="k">if</span> <span class="n">fields</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
                 <span class="n">fields</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="k">if</span> <span class="n">fields</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="s2">"group"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">fields</span><span class="p">:</span>
@@ -1147,17 +1171,21 @@ window.runMermaid = runMermaid;</script>
                 <span class="o">**</span><span class="n">common</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="p">)</span>
-        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+        <span class="n">memory</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"peak_rss_mb"</span><span class="p">:</span> <span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"peak_rss_mb"</span><span class="p">)}</span>
+        <span class="k">if</span> <span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"peak_group_rss_mb"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">memory</span><span class="p">[</span><span class="s2">"peak_group_rss_mb"</span><span class="p">]</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="s2">"peak_group_rss_mb"</span><span class="p">]</span>
+        <span class="n">lines</span> <span class="o">+=</span> <span class="p">[</span>
             <span class="n">measurement_line</span><span class="p">(</span>
                 <span class="n">system</span><span class="p">,</span>
                 <span class="n">settings</span><span class="p">[</span><span class="s2">"id"</span><span class="p">],</span>
-                <span class="s2">"peak_rss_mb"</span><span class="p">,</span>
-                <span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"peak_rss_mb"</span><span class="p">),</span>
+                <span class="n">metric</span><span class="p">,</span>
+                <span class="n">value</span><span class="p">,</span>
                 <span class="n">unit</span><span class="o">=</span><span class="s2">"MB"</span><span class="p">,</span>
                 <span class="n">status</span><span class="o">=</span><span class="n">status</span><span class="p">,</span>
                 <span class="o">**</span><span class="n">common</span><span class="p">,</span>
             <span class="p">)</span>
-        <span class="p">)</span>
+            <span class="k">for</span> <span class="n">metric</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">memory</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+        <span class="p">]</span>
         <span class="k">if</span> <span class="n">ok</span><span class="p">:</span>
             <span class="n">reserved</span> <span class="o">=</span> <span class="n">RESERVED</span> <span class="k">if</span> <span class="n">ok_exits</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">RESERVED</span> <span class="o">|</span> <span class="p">{</span><span class="s2">"exit"</span><span class="p">}</span>
             <span class="k">if</span> <span class="n">ok_exits</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>

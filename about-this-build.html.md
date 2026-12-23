@@ -1,15 +1,17 @@
 # About this build
 
-This documentation was built on **2026-12-22 21:44 UTC** from commit 4655d97 on branch master, for **lag 0.0.7** (from pyproject.toml).
+This documentation was built on **2026-12-23 11:13 UTC** from commit 9dd50a4 on branch master, for **lag 0.0.8** (from pyproject.toml).
 
-#### NOTE
-Nothing suggests a mismatch: the tree was clean at the commit above, and the documented version is the one on PyPI.
+#### WARNING
+The documentation and the package may be misaligned:
+
+- The documented version (0.0.8) is behind the latest release on PyPI (0.0.9): `pip install lag` gives newer code than these docs describe.
 
 ## Source
 
 |                     |                                          |
 |---------------------|------------------------------------------|
-| Commit              | 4655d9734024a01811d0d378895c0cd30754f9dc |
+| Commit              | 9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe |
 | Branch              | master                                   |
 | Tags at this commit | none                                     |
 | Working tree        | clean                                    |
@@ -20,9 +22,9 @@ Nothing suggests a mismatch: the tree was clean at the commit above, and the doc
 |              |                                                                               |
 |--------------|-------------------------------------------------------------------------------|
 | Repository   | thorwhalen/lag                                                                |
-| Run          | 51177362047                                                                   |
+| Run          | 51317767961                                                                   |
 | Ref          | refs/heads/master                                                             |
-| Event commit | 4655d9734024a01811d0d378895c0cd30754f9dc (in the history of the built commit) |
+| Event commit | 9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe (in the history of the built commit) |
 
 ## Tools
 
@@ -47,13 +49,13 @@ Nothing suggests a mismatch: the tree was clean at the commit above, and the doc
 
 ## Package on PyPI
 
-Latest release: 0.0.7, the same as the documented version.
+Latest release: 0.0.9, newer than the documented version (0.0.8).
 
 ## Reproduce
 
 ```bash
 git clone https://github.com/thorwhalen/lag && cd lag
-git checkout 4655d9734024a01811d0d378895c0cd30754f9dc
+git checkout 9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe
 pip install "epythet==0.2.26"
 epythet quickstart . --ignore tests/ scrap/ examples/
 ```

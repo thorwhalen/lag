@@ -44,7 +44,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=bbaf98b3"></script>
+    <script src="_static/documentation_options.js?v=53b53b71"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -57,7 +57,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.0.7" />
+  <meta name="docsearch:version" content="0.0.8" />
   
     
     <script src="_static/searchtools.js"></script>
@@ -455,7 +455,7 @@ Took 0.5 seconds
 </section>
 <section id="measuring-a-system-over-time-probes-measurement-lines-reports">
 <h1>Measuring a system over time: probes, measurement lines, reports<a class="headerlink" href="#measuring-a-system-over-time-probes-measurement-lines-reports" title="Link to this heading">#</a></h1>
-<p><code class="docutils literal notranslate"><span class="pre">lag</span></code> also runs <strong>probes</strong>: commands or <code class="docutils literal notranslate"><span class="pre">module:function</span></code> calls described in a spec, each repeated with a warm-up, a timeout and a per-process memory limit (the probe is killed first, never the machine). Every observation becomes one <strong>measurement line</strong> in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">lag[spec]</span></code>; JSON needs nothing).</p>
+<p><code class="docutils literal notranslate"><span class="pre">lag</span></code> also runs <strong>probes</strong>: commands or <code class="docutils literal notranslate"><span class="pre">module:function</span></code> calls described in a spec, each repeated with a warm-up, a timeout and a memory limit over the command and the processes it starts, whose sampled sum is logged as <code class="docutils literal notranslate"><span class="pre">peak_group_rss_mb</span></code> (the probe is killed first, never the machine). Every observation becomes one <strong>measurement line</strong> in an append-only JSONL log, so later runs can be compared with earlier ones. Standard library only (a YAML spec needs <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">lag[spec]</span></code>; JSON needs nothing).</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># demo.yaml</span>
 <span class="nt">system</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">demo</span>
 <span class="nt">version_cmd</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">git</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">rev-parse</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">--short</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">HEAD</span><span class="p p-Indicator">]</span>
@@ -491,7 +491,7 @@ python<span class="w"> </span>-m<span class="w"> </span>lag<span class="w"> </sp
 </div>
 </section>
 
-<p class="epythet-provenance" style="font-size:.8em;opacity:.65;margin-top:2.5em;text-align:right">built 2026-12-22 21:44 UTC from <a href="https://github.com/thorwhalen/lag/commit/4655d9734024a01811d0d378895c0cd30754f9dc">4655d97</a> (master) · lag 0.0.7 · <a href="about-this-build.html">about this build</a></p>
+<p class="epythet-provenance" style="font-size:.8em;opacity:.65;margin-top:2.5em;text-align:right">built 2026-12-23 11:13 UTC from <a href="https://github.com/thorwhalen/lag/commit/9dd50a4c2a73d2d791f917fdb3d6f00f48eaffbe">9dd50a4</a> (master) · lag 0.0.8 · <a href="about-this-build.html">about this build</a></p>
 
                 </article>
               

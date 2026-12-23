@@ -10,7 +10,7 @@
 - [lag.compare](_autosummary/lag.compare.html.md): Summaries, before/after comparisons and SLO checks over measurement values.
 - [lag.probe](_autosummary/lag.probe.html.md): Run measurement probes from a spec, and report on what they measured.
 - [lag.record](_autosummary/lag.record.html.md): Measurement lines: one JSON object per observation, appended to a log.
-- [About this build](about-this-build.html.md): This documentation was built on 2026-12-22 21:44 UTC from commit 4655d97 on branch master, for lag 0...
+- [About this build](about-this-build.html.md): This documentation was built on 2026-12-23 11:13 UTC from commit 9dd50a4 on branch master, for lag 0...
 
 ## Optional
 
